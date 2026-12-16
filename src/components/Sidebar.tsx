@@ -1,8 +1,14 @@
-import { Fragment, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { isProductionApp } from "../backend/build";
+import { Fragment, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Lock, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import logo from "../assets/logo.png";
-import { NAV } from "../data/nav";
+import { SHOW_FUTURE } from "../config";
+import { isDesktop } from "../backend/call";
+import { NAV } from "../data/mock";
+import { isOrganizePage, LIVE_DESKTOP_PAGES, rememberedScanFilter } from "../lib/navigation";
 import { cx } from "../lib/cx";
+import { dupGroups } from "../lib/format";
 import { SIDEBAR, clampWidth, resolveDrag, type SidebarPrefs } from "../lib/sidebarPrefs";
 import { useApp } from "../state/AppContext";
 import { useSharing } from "../state/SharingContext";
@@ -19,6 +25,22 @@ export function Sidebar() {
   // Live size while dragging; committed to app state (and storage) on release to avoid app-wide re-renders.
   const [drag, setDrag] = useState<SidebarPrefs | null>(null);
   const { collapsed, width } = drag ?? state.sidebar;
+  const navRef = useRef<HTMLElement>(null);
+  const [indicator, setIndicator] = useState<{ top: number; height: number } | null>(null);
+  const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
+
+  // Slide the accent bar to the active item whenever the page or sidebar size changes.
+  useLayoutEffect(() => {
+    const active = navRef.current?.querySelector<HTMLElement>(".nav.on");
+    setIndicator(active ? { top: active.offsetTop, height: active.offsetHeight } : null);
+  }, [state.page, collapsed, width]);
+
+  const showTip = (text: string) => (event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
+    if (!collapsed) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    setTip({ text, top: rect.top + rect.height / 2, left: rect.right + 10 });
+  };
+  const hideTip = () => setTip(null);
 
   const setSidebar = (next: SidebarPrefs) =>
     update((s) => {
@@ -26,9 +48,15 @@ export function Sidebar() {
     });
 
   const count = (k: PageKey): ReactNode => {
-    if (k === "scan") return state.liveScan.summary?.filesScanned || "";
-    if (k === "transfers") return incoming.length || "";
-    if (k === "devices") return devices.filter((device) => device.state === "new").length || "";
+    if (isDesktop()) {
+      if (k === "transfers") return incoming.length || "";
+      if (k === "devices") return devices.filter((device) => device.state === "new").length || "";
+      return "";
+    }
+    if (k === "duplicates") return dupGroups(state.files).length || "";
+    if (k === "scan" && state.files.length) return state.files.length;
+    if (k === "transfers" && state.incoming) return <b>1</b>;
+    if (k === "devices") return state.devices.filter((d) => d.state === "new").length || "";
     return "";
   };
 
@@ -73,36 +101,49 @@ export function Sidebar() {
       className={cx("sidewrap", collapsed && "collapsed", drag && "dragging")}
       style={{ width: collapsed ? SIDEBAR.collapsed : width }}
     >
-      <nav className="side" id="sidebar-nav" aria-label="Main navigation">
+      <nav className="side" id="sidebar-nav" aria-label="Main navigation" ref={navRef} onScroll={hideTip}>
         <div className="brand">
           <img className="logo" src={logo} alt="" />
-          <span className="bt">FilePorter{state.backend && <span className="brand-version">{state.backend.ping.appVersion}</span>}</span>
+          <span className="bt"><span className="brand-name">FilePorter</span><span className="brand-version">{state.backend?.ping.appVersion ?? "0.0.1"}</span></span>
         </div>
-        {NAV.map(({ icon: GroupIcon, ...s }) => (
+        {indicator && <span className="nav-indicator" aria-hidden="true" style={{ transform: `translateY(${indicator.top}px)`, height: indicator.height }} />}
+        {NAV.map((group) => {
+          const live = (key: PageKey) => isDesktop() && LIVE_DESKTOP_PAGES.has(key);
+          // Production hides unfinished pages, but keeps ones that already work.
+          return group.future && isProductionApp() ? { ...group, items: group.items.filter(([key]) => live(key)) } : group;
+        }).filter((group) => group.items.length > 0).map(({ icon: GroupIcon, ...s }) => (
           <Fragment key={s.g}>
             <div className="grp">
               <span className="gh">
                 <GroupIcon {...HEADING_ICON} />
                 {s.g}
               </span>
+              {s.future && s.items.some(([key]) => !(isDesktop() && LIVE_DESKTOP_PAGES.has(key))) && <span className="grp-badge">Soon</span>}
             </div>
             {s.items.map(([k, Icon, label]) => {
               const c = count(k);
-              const on = state.page === k;
-              const tip = collapsed ? label : "";
+              const on = state.page === k || (k === "scan" && isOrganizePage(state.page)) || (k === "transfers" && state.page === "send");
+              const locked = s.future && !SHOW_FUTURE && !(isDesktop() && LIVE_DESKTOP_PAGES.has(k));
+              const tipText = locked ? `${label} · coming in a future release` : label;
               return (
                 <button
                   key={k}
-                  className={cx("nav", on && "on")}
-                  title={tip || undefined}
+                  className={cx("nav", on && "on", locked && "fut")}
+                  title={!collapsed && locked ? "Coming in a future release" : undefined}
+                  aria-label={collapsed ? tipText : undefined}
                   aria-current={on ? "page" : undefined}
-                  onClick={() => go(k)}
+                  onClick={() => go(k, k === "scan" ? rememberedScanFilter() : undefined)}
+                  onMouseEnter={showTip(tipText)}
+                  onMouseLeave={hideTip}
+                  onFocus={showTip(tipText)}
+                  onBlur={hideTip}
                 >
                   <span className="ic">
                     <Icon {...ICON} />
                   </span>
                   <span className="lbl">{label}</span>
                   {c !== "" && <span className={cx("cnt", k === "transfers" && "alert")}>{c}</span>}
+                  {locked && <Lock className="nav-lock" size={12} strokeWidth={2} aria-hidden="true" />}
                 </button>
               );
             })}
@@ -115,8 +156,12 @@ export function Sidebar() {
           className="nav sidetoggle"
           aria-controls="sidebar-nav"
           aria-expanded={!collapsed}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          onClick={() => setSidebar({ collapsed: !collapsed, width })}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          onClick={() => { hideTip(); setSidebar({ collapsed: !collapsed, width }); }}
+          onMouseEnter={showTip("Expand sidebar")}
+          onMouseLeave={hideTip}
+          onFocus={showTip("Expand sidebar")}
+          onBlur={hideTip}
         >
           <span className="ic">{collapsed ? <PanelLeftOpen {...ICON} /> : <PanelLeftClose {...ICON} />}</span>
           <span className="lbl">{collapsed ? "Expand sidebar" : "Collapse sidebar"}</span>
@@ -138,6 +183,7 @@ export function Sidebar() {
         onKeyDown={resizeWithKeys}
         onDoubleClick={() => setSidebar({ collapsed: false, width: SIDEBAR.defaultWidth })}
       />
+      {tip && createPortal(<div className="side-tip" role="tooltip" style={{ top: tip.top, left: tip.left }}>{tip.text}</div>, document.body)}
     </div>
   );
 }

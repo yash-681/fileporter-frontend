@@ -1,6 +1,9 @@
+import type { ActionKind } from "@bindings/ActionKind";
 import type { PlannedAction } from "@bindings/PlannedAction";
 import type { ConflictPolicy } from "@bindings/ConflictPolicy";
 import type { FileItem } from "@bindings/FileItem";
+import type { SuggestionItem } from "@bindings/SuggestionItem";
+import type { SuggestionKind } from "@bindings/SuggestionKind";
 
 export interface Suggestion {
   id: string;
@@ -12,17 +15,18 @@ export interface Suggestion {
   disabled?: boolean;
 }
 
-export type AssistantCategory = "organize" | "duplicates" | "large" | "cleanup";
+export type AssistantCategory = "organize" | SuggestionKind;
 
 export interface AssistantSuggestion extends Suggestion {
   category: AssistantCategory;
   fileId: string;
   sizeBytes: number;
   dismissalKey: string;
+  path?: string;
+  /** Backend suggestion ID; dismissals of these are stored by the backend. */
+  suggestionId?: string;
+  keepFileId?: string;
 }
-
-const LARGE_FILE_BYTES = 500_000_000;
-const TEMPORARY_EXTENSIONS = new Set(["tmp", "temp", "part", "crdownload", "download"]);
 
 export function suggestionFolder(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
@@ -33,22 +37,14 @@ export function dismissalKey(category: AssistantCategory, file: FileItem): strin
   return JSON.stringify([category, file.path, file.sizeBytes, file.modifiedAt ?? null]);
 }
 
-export function reviewSuggestions(files: FileItem[]): AssistantSuggestion[] {
-  return files.flatMap((file) => {
-    if (file.isPlaceholder || file.isSymlink) return [];
-    const result: AssistantSuggestion[] = [];
-    const add = (category: "large" | "cleanup", explanation: string) => result.push({
-      id: `${category}:${file.id}`, fileId: file.id, category, name: file.name,
-      sizeBytes: file.sizeBytes, action: "Review", explanation, destination: "",
-      dismissalKey: dismissalKey(category, file),
-    });
-    if (file.sizeBytes >= LARGE_FILE_BYTES) add("large", "This file uses considerable storage. Review whether you still need it.");
-    const extension = file.name.split(".").pop()?.toLowerCase();
-    if (file.name.includes(".") && extension && TEMPORARY_EXTENSIONS.has(extension)) {
-      add("cleanup", "This filename has a temporary or incomplete-download extension. Check it before deciding what to do.");
-    }
-    return result;
-  });
+/** Backend suggestions are review-first: selecting them leads to a clean-up preview, never a direct change. */
+export function backendSuggestion(item: SuggestionItem): AssistantSuggestion {
+  return {
+    id: `${item.kind}:${item.suggestionId}`, suggestionId: item.suggestionId, fileId: item.fileId,
+    category: item.kind, name: item.name, sizeBytes: item.sizeBytes, path: item.path,
+    action: "Review", explanation: item.reason, destination: "", dismissalKey: item.suggestionId,
+    ...(item.keepFileId ? { keepFileId: item.keepFileId } : {}),
+  };
 }
 
 export function groupSuggestions(suggestions: Suggestion[]): Map<string, Suggestion[]> {
@@ -90,17 +86,17 @@ export function conflictWarning(policy: ConflictPolicy, trashLabel: string, reso
 
 export function plannedSuggestion(action: PlannedAction, trashLabel: string): Suggestion {
   const parts = action.to?.split(/[\\/]/).filter(Boolean) ?? [];
-  const destination = action.action === "trash" ? trashLabel : parts[parts.length - 2] ?? "Unavailable";
+  const destination = action.action === "trash" || action.action === "trashFolder" ? trashLabel : parts[parts.length - 2] ?? "Unavailable";
   const newName = parts[parts.length - 1];
   const skipped = action.conflict?.policy === "skip";
-  const labels = { move: "Move", copy: "Copy", rename: "Rename", trash: "Move to trash", trashFolder: "Move folder to trash", archive: "Archive" };
-  const explanations = {
+  const labels: Record<ActionKind, string> = { move: "Move", copy: "Copy", rename: "Rename", trash: "Move to trash", trashFolder: "Move folder to trash", archive: "Archive" };
+  const explanations: Record<ActionKind, string> = {
     move: `Move this file into the ${destination} folder.`,
     copy: `Copy this file into the ${destination} folder.`,
     rename: newName ? `Rename this file to “${newName}”.` : "Rename this file.",
     trash: `Move this file to ${trashLabel}.`,
-    trashFolder: `Move this whole folder to ${trashLabel}.`,
-    archive: `Add this file to a zip archive, then move the original to ${trashLabel}.`,
+    trashFolder: `Move this folder to ${trashLabel}.`,
+    archive: newName ? `Add this file to “${newName}”, then move the original to ${trashLabel}.` : `Archive this file, then move the original to ${trashLabel}.`,
   };
   return {
     id: action.actionId,

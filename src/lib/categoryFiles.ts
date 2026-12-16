@@ -1,4 +1,5 @@
 import type { FileKind } from "@bindings/FileKind";
+import type { FileType } from "../types";
 
 export const CATEGORY_LABELS: Record<FileKind, string> = {
   document: "Documents",
@@ -22,6 +23,21 @@ export interface BrowseFile {
   symlink?: boolean;
   thumbnailId?: string;
 }
+
+export const PROTOTYPE_FILE_KINDS: Record<FileType, FileKind> = {
+  doc: "document", img: "image", vid: "video", aud: "audio", zip: "archive", code: "code", other: "other",
+};
+
+/** Category colours, shared by Overview's storage bar and Organize's category chips. */
+export const KIND_COLORS: Record<FileKind, string> = {
+  document: "var(--info)",
+  image: "var(--ok)",
+  video: "var(--warn)",
+  audio: "color-mix(in srgb, var(--acc) 70%, var(--info))",
+  archive: "var(--err)",
+  code: "color-mix(in srgb, var(--ok) 50%, var(--info))",
+  other: "var(--ink3)",
+};
 
 export function inferFileKind(name: string): FileKind {
   const ext = name.includes(".") ? name.split(".").pop()?.toLowerCase() : "";
@@ -68,15 +84,13 @@ export function fileDate(value?: string): string {
 
 /** Thumbnails kept in memory (the backend also caches them on disk). */
 const THUMBNAIL_MEMORY_ENTRIES = 300;
-/** Thumbnails generated at once (each may decode a large photo or run Quick Look). */
-const THUMBNAIL_CONCURRENCY = 3;
 
 export function createThumbnailLoader(fetchThumbnail: (id: string) => Promise<string | null>) {
   const cache = new Map<string, Promise<string | null>>();
   const queue: (() => void)[] = [];
   let running = 0;
   const run = () => {
-    while (running < THUMBNAIL_CONCURRENCY && queue.length) {
+    while (running < 3 && queue.length) {
       running++;
       queue.shift()?.();
     }

@@ -131,12 +131,12 @@ export function CategoryBrowser({ categories, kind, onKindChange, files, loading
               <button type="button" className="btn" disabled={revealBusy} onClick={() => { void reveal(); }}>
                 <FolderOpen size={16} aria-hidden="true" /> Show in {managerLabel}
               </button>
-            ) : <p className="small muted">File location is unavailable.</p>}
+            ) : <p className="small muted">File location is unavailable in the browser prototype.</p>}
           </div>
         </div>
       ) : loading ? <p role="status">Loading files…</p> : files.length ? (
         <>
-          <div className={`file-grid file-grid-${viewSize}`}>
+          <div key={viewSize} className={`file-grid file-grid-${viewSize} file-grid-anim`}>
             {files.map((file) => (
               <button type="button" className="file-card" key={file.id} onClick={() => setSelectedId(file.id)}>
                 <FilePreview file={file} load={loadThumbnail} />

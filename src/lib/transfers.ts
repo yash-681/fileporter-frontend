@@ -44,10 +44,21 @@ export function formatDuration(seconds: number): string {
   return rest ? `about ${hours} h ${rest} min` : `about ${hours} h`;
 }
 
-/** "48 MB/s · about 3 min left"; "Starting…" until the backend reports a speed. */
+/** Megabits per second (decimal, matching `fmt`'s decimal MB), one decimal place below 10. */
+function mbps(bytesPerSecond: number): string {
+  const mbit = (bytesPerSecond * 8) / 1e6;
+  return mbit < 10 ? mbit.toFixed(1) : Math.round(mbit).toString();
+}
+
+/**
+ * "48 MB/s (384 Mbps) · about 3 min left"; "Starting…" until the backend
+ * reports a speed. Both units are shown because people describe network
+ * speed in bits (what a router or ISP advertises) but file transfer in
+ * bytes, and confusing the two looks like an 8x speed problem that isn't one.
+ */
 export function transferSpeed(progress: TransferProgress): string {
   if (!progress.bytesPerSecond) return "Starting…";
-  const speed = `${fmt(progress.bytesPerSecond)}/s`;
+  const speed = `${fmt(progress.bytesPerSecond)}/s (${mbps(progress.bytesPerSecond)} Mbps)`;
   return progress.secondsLeft === undefined ? speed : `${speed} · ${formatDuration(progress.secondsLeft)} left`;
 }
 

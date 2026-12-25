@@ -19,9 +19,10 @@ test("volume list shows all mounts and distinguishes unavailable values", async 
     assert.match(html, /0 B/);
     assert.match(html, /Unavailable/);
     assert.match(html, /not additive/);
-    assert.match(html, /APFS snapshots<\/dt><dd>3/);
-    assert.match(html, /Purgeable snapshots<\/dt><dd>0/);
-    assert.match(html, /Available for important use<\/dt><dd>500 B/);
+    assert.match(html, /Snapshots<\/b>.*?3 local/);
+    assert.match(html, /0 purgeable/);
+    assert.match(html, /Purgeable<\/b><\/span><span class="plan-count">Unavailable/);
+    assert.match(html, /500 B for important use/);
     assert.match(render({ supported: true, error: false, summary: { supported: false, volumes: [] } }), /not supported/);
     assert.match(render({ supported: false, error: false, summary: null }), /newer backend/);
     assert.match(render({ supported: true, error: true, summary: null }), /Couldn’t load/);
@@ -45,7 +46,8 @@ test("known-space rows distinguish partial, unavailable and measurement-only loc
     };
     const html = renderToStaticMarkup(React.createElement(InsightRows, { summary, os: "linux", canPreview: true, busy: false, onPreview() {} }));
     assert.match(html, /At least 100 B/);
-    assert.match(html, /Preview cleanup/);
+    assert.match(html, /Unavailable/);
+    assert.match(html, /Preview…/);
     assert.match(html, /Measurement only/);
     assert.match(html, /not guaranteed reclaimed space/);
     assert.match(html, /Some locations are incomplete or unavailable/);

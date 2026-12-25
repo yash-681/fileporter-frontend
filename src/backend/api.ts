@@ -1,3 +1,7 @@
+import type { AppIcons } from "@bindings/AppIcons";
+import type { AppIconsRequest } from "@bindings/AppIconsRequest";
+import type { AppsList } from "@bindings/AppsList";
+import type { AppsPreviewRequest } from "@bindings/AppsPreviewRequest";
 import type { AcceptTransferRequest } from "@bindings/AcceptTransferRequest";
 import type { ApplyRequest } from "@bindings/ApplyRequest";
 import type { ApplySelectedRequest } from "@bindings/ApplySelectedRequest";
@@ -76,6 +80,31 @@ import type { UpdateInfo } from "@bindings/UpdateInfo";
 import type { VolumeStorageSummary } from "@bindings/VolumeStorageSummary";
 import type { SpaceInsightsSummary } from "@bindings/SpaceInsightsSummary";
 import type { SpaceInsightsPreviewRequest } from "@bindings/SpaceInsightsPreviewRequest";
+import type { JunkApplyRequest } from "@bindings/JunkApplyRequest";
+import type { JunkApplyResult } from "@bindings/JunkApplyResult";
+import type { JunkPlan } from "@bindings/JunkPlan";
+import type { JunkPreviewRequest } from "@bindings/JunkPreviewRequest";
+import type { JunkScanSummary } from "@bindings/JunkScanSummary";
+import type { JunkSweepResult } from "@bindings/JunkSweepResult";
+import type { JunkUndoRequest } from "@bindings/JunkUndoRequest";
+import type { JunkUndoResult } from "@bindings/JunkUndoResult";
+import type { OrphanScanSummary } from "@bindings/OrphanScanSummary";
+import type { SystemCleanRequest } from "@bindings/SystemCleanRequest";
+import type { SystemCleanResult } from "@bindings/SystemCleanResult";
+import type { SystemJunkSummary } from "@bindings/SystemJunkSummary";
+import type { JunkIndexStatus } from "@bindings/JunkIndexStatus";
+import type { JunkNudgeRequest } from "@bindings/JunkNudgeRequest";
+import type { ProtectedPathRequest } from "@bindings/ProtectedPathRequest";
+import type { ProtectedPaths } from "@bindings/ProtectedPaths";
+import type { JunkHistory } from "@bindings/JunkHistory";
+import type { JunkReleaseRequest } from "@bindings/JunkReleaseRequest";
+import type { JunkOptimizeResult } from "@bindings/JunkOptimizeResult";
+import type { JunkCancelResult } from "@bindings/JunkCancelResult";
+import type { ProtectedPickRequest } from "@bindings/ProtectedPickRequest";
+import type { ProtectedPicked } from "@bindings/ProtectedPicked";
+import type { CategorizeCount } from "@bindings/CategorizeCount";
+import type { ScanSuggestionTotals } from "@bindings/ScanSuggestionTotals";
+import type { SuggestionsTotalsRequest } from "@bindings/SuggestionsTotalsRequest";
 import { call } from "./call";
 
 export const api = {
@@ -84,6 +113,30 @@ export const api = {
   storageVolumes: () => call<VolumeStorageSummary>("storage_volumes"),
   spaceInsights: () => call<SpaceInsightsSummary>("space_insights"),
   spaceInsightsPreview: (req: SpaceInsightsPreviewRequest) => call<Plan>("space_insights_preview", req),
+  appsList: () => call<AppsList>("apps_list"),
+  appsIcons: (req: AppIconsRequest) => call<AppIcons>("apps_icons", req),
+  appsPreview: (req: AppsPreviewRequest) => call<JunkPlan>("apps_preview", req),
+  junkScan: () => call<JunkScanSummary>("junk_scan"),
+  junkOrphansScan: () => call<OrphanScanSummary>("junk_orphans_scan"),
+  junkPreview: (req: JunkPreviewRequest) => call<JunkPlan>("junk_preview", req),
+  junkApply: (req: JunkApplyRequest) => call<JunkApplyResult>("junk_apply", req),
+  junkUndo: (req: JunkUndoRequest) => call<JunkUndoResult>("junk_undo", req),
+  junkSweep: () => call<JunkSweepResult>("junk_sweep"),
+  junkIndexRefresh: () => call<JunkScanSummary>("junk_index_refresh"),
+  junkIndexStatus: () => call<JunkIndexStatus>("junk_index_status"),
+  junkNudgeSet: (req: JunkNudgeRequest) => call<JunkIndexStatus>("junk_nudge_set", req),
+  protectedPathsList: () => call<ProtectedPaths>("protected_paths_list"),
+  protectedPathsAdd: (req: ProtectedPathRequest) => call<ProtectedPaths>("protected_paths_add", req),
+  protectedPathsRemove: (req: ProtectedPathRequest) => call<ProtectedPaths>("protected_paths_remove", req),
+  junkRelease: (req: JunkReleaseRequest) => call<JunkSweepResult>("junk_release", req),
+  junkHistory: () => call<JunkHistory>("junk_history"),
+  junkOptimize: () => call<JunkOptimizeResult>("junk_optimize"),
+  junkCancel: () => call<JunkCancelResult>("junk_cancel"),
+  protectedPathsPick: (req: ProtectedPickRequest) => call<ProtectedPicked>("protected_paths_pick", req),
+  categorizeCount: (req: CategorizePreviewRequest) => call<CategorizeCount>("categorize_count", req),
+  suggestionsTotals: (req: SuggestionsTotalsRequest) => call<ScanSuggestionTotals[]>("suggestions_totals", req),
+  junkSystemScan: () => call<SystemJunkSummary>("junk_system_scan"),
+  junkSystemClean: (req: SystemCleanRequest) => call<SystemCleanResult>("junk_system_clean", req),
   settingsGet: () => call<Settings>("settings_get"),
   settingsSet: (req: SettingsPatch) => call<Settings>("settings_set", req),
   operationCancel: (req: CancelRequest) => call<null>("operation_cancel", req),

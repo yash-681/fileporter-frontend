@@ -129,3 +129,18 @@
   .apps-page .apps-bar{animation:none}
   .apps-page .bar>i{transition:none}
 }
+
+/* Desktop removal: checking, in use, working */
+.apps-page .apps-handling{display:flex;align-items:center;gap:8px;margin:10px 0;color:var(--ink2);font-size:13px}
+.apps-page .apps-handling select{min-height:32px;border:1px solid var(--line2);border-radius:var(--r);background:var(--surf2);color:var(--ink);font-size:13px;padding:0 8px}
+.apps-page .apps-status{display:flex;align-items:center;gap:8px;margin:10px 0;color:var(--ink2);font-size:13px}
+.apps-page .apps-spin{animation:apps-spin .9s linear infinite}
+@keyframes apps-spin{to{transform:rotate(360deg)}}
+.apps-page .apps-busy ul{margin:6px 0 0;padding-left:18px}
+.apps-page .apps-busy li{margin:2px 0}
+.apps-page .apps-loading{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.apps-page .apps-skel{height:58px;border-radius:var(--r);background:var(--surf);animation:apps-pulse 1.4s ease-in-out infinite}
+@keyframes apps-pulse{50%{opacity:.5}}
+.apps-page .apps-hiddennote{margin:10px 2px 0;color:var(--ink3);font-size:12px}
+@media (prefers-reduced-motion:reduce){.apps-page .apps-spin,.apps-page .apps-skel{animation:none}}
+.apps-page img.apps-icon.real{display:block;object-fit:contain;background:none;padding:0}

@@ -1,114 +1,172 @@
-// Clean landing: one focal point. The brain scene, what was found, one Review results button, and a faint
-// breakdown. Every other state (first run, scanning, error) keeps the same calm layout.
-import { useState } from "react";
-import { HeroCanvas } from "../hero/HeroCanvas";
+// The Clean tab's screens before the review: first run, what to scan, scanning, preparing, what was found, and errors.
+// One column, one main button, one fact below it.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronLeft } from "lucide-react";
 import { StateSwitch } from "../ui";
+import { JunkTidy } from "../junk/JunkTidy";
+import { isDesktop } from "../../backend/call";
+import { hasCommand } from "../../backend/features";
+import { stopJunk } from "../junk/JunkOptimize";
+import { requestSettingsSection } from "../settings/nav";
 import { useApp } from "../../state/AppContext";
-import { ago, firstOfGroup, groupTotals, plural, reducedMotion, size, type CleanGroup } from "./model";
+import { useHasCleanJob } from "./cleanJob";
+import type { ScanFolder } from "./liveStore";
+import { ago, firstOfGroup, groupTotals, plural, size, type CleanGroup } from "./model";
 import { requestCategory } from "./nav";
-import { useClean } from "./useClean";
+import { Check } from "./ReviewParts";
+import { Ring } from "./Ring";
+import { useClean, type ChooseView, type ScanView } from "./useClean";
 import "../../styles/clean.css";
 
+const GROUP_TITLES: Record<CleanGroup, string> = { large: "Large and old files", duplicates: "Duplicate files", unnecessary: "Unnecessary files" };
 const GROUP_LABELS: [CleanGroup, string][] = [["large", "large files"], ["duplicates", "duplicates"], ["unnecessary", "unnecessary files"]];
+
+const FOLDER_STATE: Record<ScanFolder["status"], string> = { waiting: "Waiting", scanning: "Checking", copies: "Finding copies", done: "Done", failed: "Couldn’t scan", stopped: "Stopped" };
+const FOLDER_RING = { waiting: "waiting", scanning: "working", copies: "working", done: "done", failed: "failed", stopped: "neutral" } as const;
+
+/** One row per folder of a run: how far it is, or how it ended. */
+function FolderRows({ folders }: { folders: ScanFolder[] }) {
+  return <ul className="clean-lines" aria-label="Folders">{folders.map((folder) => <li key={folder.id}>
+    <Ring state={FOLDER_RING[folder.status]} share={folder.share} />
+    <span className="review-cleanname"><b>{folder.name}</b>{folder.reason && <small>{folder.reason}</small>}</span>
+    <span className="clean-line-state">{FOLDER_STATE[folder.status]}</span></li>)}</ul>;
+}
+
+export function ScanProgress({ scan }: { scan: ScanView }) {
+  const pct = scan.percent === undefined ? null : Math.round(scan.percent * 100);
+  return <>
+    <p className="clean-sub" aria-live="polite">{scan.detail}</p>
+    <div className="review-running"><div className="review-progress" role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+      <i className={pct === null ? "turning" : undefined} style={pct === null ? undefined : { width: `${pct}%` }} /></div>{pct !== null && <b>{pct}%</b>}</div>
+    <div className="clean-scroll"><FolderRows folders={scan.folders} /></div>
+    {scan.cancel && <div className="clean-actions"><button type="button" className="btn clean-xl" disabled={scan.stopping} onClick={scan.cancel}>{scan.stopping ? "Stopping…" : "Stop Scanning"}</button></div>}
+    <p className="clean-break">Nothing is changed while scanning.</p>
+  </>;
+}
+
+function ChooseFolders({ choose, title, onBack, onStart }: { choose: ChooseView; title: ReactNode; onBack: () => void; onStart: () => void }) {
+  return <>
+    <button type="button" className="review-back" onClick={onBack}><ChevronLeft size={20} aria-hidden="true" /><span>Back</span></button>
+    {title}
+    <p className="clean-sub">Only folders you have allowed are listed</p>
+    <ul className="clean-lines clean-scroll" aria-label="Folders to scan">{choose.rows.map((row) => <li key={row.id}>
+      <Check checked={row.ticked} disabled={row.fixed} label={`Scan ${row.name}`} onChange={(on) => choose.toggle(row.id, on)} />
+      <span className="review-cleanname"><b>{row.name}</b><small>{row.about}</small></span></li>)}</ul>
+    <div className="clean-actions"><button type="button" className="btn pri clean-xl" disabled={!choose.count} onClick={onStart}>Scan</button></div>
+    <p className="clean-break" aria-live="polite">{choose.count ? `${plural(choose.count, "folder")} selected.` : choose.rows.length ? "Tick at least one folder." : "Add a folder first."}</p>
+    <p className="clean-break">Looking for another folder? <button type="button" className="clean-link" disabled={choose.adding} onClick={choose.add}>{choose.adding ? "Waiting for Your Choice…" : "Add a Folder…"}</button></p>
+    {choose.note && <p className="clean-break" role="status">{choose.note}</p>}
+  </>;
+}
 
 export function CleanLanding() {
   const { state, go } = useApp();
+  const ping = state.backend?.ping;
   const view = useClean();
   const { data } = view;
-  // Review results plays the loading storyboard first; leaving the tab unmounts it, which cancels the jump.
-  const [preparing, setPreparing] = useState<number | null>(null);
-  const [caption, setCaption] = useState("Opening your results");
-  const [loopAt, setLoopAt] = useState(() => performance.now());
+  const [choosing, setChoosing] = useState(false);
+  const hasJob = useHasCleanJob();
+  // A clean-up goes on when its screen is left; coming back to Clean shows it again.
+  useEffect(() => { if (hasJob) go("review"); }, [hasJob]);
 
   const startReview = () => {
     requestCategory(null);
-    if (reducedMotion()) { go("review"); return; }
-    setCaption("Opening your results");
-    setPreparing(performance.now());
+    go("review");
   };
   const openCategory = (group: CleanGroup) => {
     requestCategory(firstOfGroup(data, group) ?? null);
     go("review");
   };
+  const openAccess = () => { requestSettingsSection("folders"); go("settings"); };
 
-  const scanning = view.phase === "scanning";
-  const mode = preparing !== null || scanning ? "load" : view.phase === "error" ? "error" : "static";
-  const heroLabel = preparing !== null ? "Loading your results" : scanning ? "Scanning" : view.phase === "error" ? "Scan interrupted" : "FilePorter clean-up";
-  const found = view.phase === "ready" && data.itemCount > 0;
+  const preparing = view.phase !== "scanning" && view.preparing;
+  const screen = view.phase === "scanning" ? "scanning" : preparing ? "preparing" : choosing && (view.phase === "ready" || view.phase === "never" || view.phase === "error") ? "choose" : view.phase;
+  const found = screen === "ready" && data.itemCount > 0;
   const totals = groupTotals(data);
   const dev = view.sample && state.mode === "development";
 
+  // The pressed button is gone on the next screen: put the focus on its title, so the keyboard and readers follow.
+  const title = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(screen);
+  useEffect(() => {
+    if (shown.current !== screen && (document.activeElement === document.body || !document.activeElement)) title.current?.focus({ preventScroll: true });
+    shown.current = screen;
+  }, [screen]);
+  const h1 = (text: string) => <h1 ref={title} tabIndex={-1} className={text.length > 24 ? "clean-found t44" : text.length > 18 ? "clean-found t50" : "clean-found"}>{text}</h1>;
+
+  useEffect(() => {
+    if (screen !== "choose") return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) setChoosing(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [screen]);
+
+  const chooseLink = <button type="button" className="clean-link" onClick={() => setChoosing(true)}>Choose Folders…</button>;
   let text;
-  if (preparing !== null) {
-    text = <>
-      <h1 className="clean-found">Preparing your review…</h1>
-      <p className="clean-sub" aria-live="polite">{caption}</p>
-      <div className="clean-actions" aria-hidden="true" style={{ visibility: "hidden" }}><span className="btn pri clean-xl">Review results</span></div>
-    </>;
-  } else if (view.phase === "loading") {
+  if (screen === "loading") {
     text = <div className="clean-skeleton" role="status" aria-label="Loading your results">
       <span className="clean-skel clean-skel-title" /><span className="clean-skel clean-skel-line" />
-      <div className="clean-actions"><button type="button" className="btn pri clean-xl" disabled>Review results</button></div>
+      <div className="clean-actions"><button type="button" className="btn pri clean-xl" disabled>Review Results</button></div>
     </div>;
-  } else if (scanning && view.scan) {
+  } else if (screen === "scanning" && view.scan) {
+    text = <>{h1("Scanning")}<ScanProgress scan={view.scan} /></>;
+  } else if (screen === "preparing") {
+    text = <>{h1("Preparing your review")}<p className="clean-sub" role="status">Grouping files by why they can go</p></>;
+  } else if (screen === "choose") {
+    text = <ChooseFolders choose={view.choose} title={h1("What to scan")} onBack={() => setChoosing(false)} onStart={() => { setChoosing(false); view.choose.start(); }} />;
+  } else if (screen === "error" && view.error) {
     text = <>
-      <h1 className="clean-found">{view.scan.title}</h1>
-      <p className="clean-sub" aria-live="polite">{view.scan.detail}</p>
-      {view.scan.percent !== undefined && <div className="clean-progress" role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={Math.round(view.scan.percent * 100)}><i style={{ width: `${Math.round(view.scan.percent * 100)}%` }} /></div>}
-      <div className="clean-actions"><button type="button" className="btn pri clean-xl" disabled>Review results</button></div>
-      {view.scan.cancel && <p className="clean-break"><button type="button" className="clean-link" onClick={view.scan.cancel}>Stop scanning</button></p>}
-    </>;
-  } else if (view.phase === "error" && view.error) {
-    text = <>
-      <h1 className="clean-found">{view.error.title}</h1>
+      {h1(view.error.title)}
       <p className="clean-sub clean-narrow" role="alert">{view.error.message}</p>
-      <div className="clean-actions"><button type="button" className="btn pri clean-xl" onClick={view.error.retry}>{view.error.retryLabel}</button></div>
-      {view.error.access && <p className="clean-break"><button type="button" className="clean-link" onClick={() => go("settings")}>Check access in Settings</button></p>}
+      {view.failedFolders.length > 1 && <div className="clean-scroll"><FolderRows folders={view.failedFolders} /></div>}
+      <div className="clean-actions"><button type="button" className="btn pri clean-xl" onClick={view.error.retry}>{view.error.retryLabel}</button>
+        {view.error.access && <button type="button" className="btn clean-xl" onClick={openAccess}>Check Access</button>}</div>
+      {view.error.access && <p className="clean-break">Or scan something else. {chooseLink}</p>}
     </>;
-  } else if (view.phase === "never" && view.never) {
+  } else if (screen === "never") {
     text = <>
-      <h1 className="clean-found">{view.never.title}</h1>
-      <p className="clean-sub clean-narrow">{view.never.sub}</p>
-      <div className="clean-actions"><button type="button" className="btn pri clean-xl" disabled={view.never.busy} onClick={view.never.start}>{view.never.action}</button></div>
-      {view.never.note && <p className="clean-break" role="status">{view.never.note}</p>}
+      {h1("Find space you can free up")}
+      <p className="clean-sub clean-narrow">FilePorter looks for duplicates, junk and large files. Nothing is removed until you say so</p>
+      <div className="clean-actions"><button type="button" className="btn pri clean-xl" onClick={() => setChoosing(true)}>Choose What to Scan</button></div>
+      {view.footer.disk && <p className="clean-break">{view.footer.disk}</p>}
     </>;
   } else if (!found) {
     text = <>
-      <h1 className="clean-found">Your computer has room to breathe</h1>
-      <p className="clean-sub">Nothing to clean up right now.</p>
-      {view.rescan && <div className="clean-actions"><button type="button" className="btn clean-xl" onClick={view.rescan}>Scan again</button></div>}
+      {h1("All clear")}
+      <p className="clean-sub">Nothing to clean up right now</p>
+      {view.rescan && <div className="clean-actions"><button type="button" className="btn clean-xl" onClick={view.rescan} aria-label="Scan again">Scan Again</button></div>}
     </>;
   } else {
     const categories = data.categories.length;
     const links = GROUP_LABELS.filter(([group]) => totals[group] > 0);
+    const countOf = (group: CleanGroup) => data.categories.filter((category) => category.group === group).reduce((sum, category) => sum + category.items.length + category.more.count, 0);
     text = <>
-      <h1 className="clean-found">{size(data.totalBytes)} found</h1>
-      <p className="clean-sub">{plural(data.itemCount, "item")} in {plural(categories, "category", "categories")}
-        {view.rescan && <><span aria-hidden="true"> · </span><button type="button" className="clean-link clean-link-acc" onClick={view.rescan}>Scan again</button></>}</p>
-      <div className="clean-actions"><button type="button" className="btn pri clean-xl" onClick={startReview}>Review results</button></div>
-      <p className="clean-break">{links.map(([group, label], index) => <span key={group}>
-        {index > 0 && <span aria-hidden="true"> · </span>}
-        <button type="button" className="clean-link" onClick={() => openCategory(group)} aria-label={`Review ${size(totals[group])} of ${label}`}>{size(totals[group])} {label}</button>
-      </span>)}</p>
-      {view.runNote && <p className="clean-note" role="status">{view.runNote}</p>}
+      <h1 ref={title} tabIndex={-1} className="clean-found fp-total" aria-label={`${size(data.totalBytes)} found`}>{size(data.totalBytes)}</h1>
+      <p className="clean-sub">found, {plural(data.itemCount, "item")} in {plural(categories, "category", "categories")}</p>
+      <ul className="fp-groups">{links.map(([group, label]) => <li key={group}>
+        <button type="button" className="fp-grouprow" data-group={group} onClick={() => openCategory(group)} aria-label={`Review ${size(totals[group])} of ${label}`}>
+          <i className="fp-sq" /><span className="fp-grouptext"><b>{GROUP_TITLES[group]}</b><small>{plural(countOf(group), "item")}</small></span><span className="fp-val">{size(totals[group])}</span><span className="fp-arrow" aria-hidden="true">›</span>
+        </button></li>)}</ul>
+      <div className="clean-actions"><button type="button" className="btn pri clean-xl" onClick={startReview} aria-label="Review results">Review Results</button>
+        {view.rescan && <button type="button" className="btn clean-xl" onClick={view.rescan} aria-label="Scan again">Scan Again</button>}</div>
     </>;
   }
 
-  const foot = [view.footer.disk, view.footer.scannedAt && !scanning ? `Last scanned ${ago(view.footer.scannedAt)}` : null, view.refreshing ? "Updating…" : null].filter(Boolean).join(" · ");
+  const home = screen === "ready", waiting = home || screen === "loading";
+  const facts = [home && view.footer.scannedAt ? `Last scanned ${ago(view.footer.scannedAt)}.` : null, home && view.footer.junk ? `${view.footer.junk}.` : null].filter(Boolean).join(" ");
+  const updating = waiting && view.refreshing;
   return <div className="clean-page">
-    <div className="clean-landing">
-      <div className="clean-hero">
-        <HeroCanvas scene="clean" mode={mode} aria-label={heroLabel}
-          startedAt={preparing ?? (scanning ? loopAt : undefined)} speed={scanning && preparing === null ? 0.6 : 1}
-          onCaption={preparing !== null ? setCaption : undefined}
-          onSequenceEnd={preparing !== null ? () => go("review") : scanning ? () => { if (!reducedMotion()) setLoopAt(performance.now()); } : undefined} />
-      </div>
+    <div className={`clean-landing is-${screen}`}>
       {text}
+      {(facts || updating || dev) && <footer className="clean-foot">
+        {facts && <span>{facts}</span>}
+        {updating && <span>Updating…</span>}
+        {updating && hasCommand(ping, "junk_cancel") && <button type="button" className="clean-link" onClick={() => { void stopJunk(); }}>Cancel</button>}
+        {home && !updating && isDesktop() && chooseLink}
+        {dev && <StateSwitch page="overview" options={[["never", "Never scanned"], ["scanning", "Scanning"], ["empty", "Nothing found"], ["error", "Error"], ["loading", "Loading"]]} />}
+      </footer>}
+      {home && view.runNote && <p className="clean-note" role="status">{view.runNote}{view.runAccess && <> <button type="button" className="clean-link" onClick={openAccess}>Allow Access…</button></>}</p>}
+      {isDesktop() && home && <JunkTidy />}
     </div>
-    {(foot || dev) && <footer className="clean-foot">
-      {foot && <span>{foot}</span>}
-      {dev && <StateSwitch page="overview" options={[["never", "Never scanned"], ["scanning", "Scanning"], ["empty", "Nothing found"], ["error", "Error"], ["loading", "Loading"]]} />}
-    </footer>}
   </div>;
 }

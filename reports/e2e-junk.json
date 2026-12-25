@@ -1,0 +1,341 @@
+{
+ "at": "2026-12-25T06:53:08.074Z",
+ "results": [
+  {
+   "id": "J-01",
+   "title": "No separate junk page: Clean tab only, same tabs as before",
+   "ok": true,
+   "detail": "tabs: Clean, Apps, Organize, Transfer\n2, History",
+   "ms": 5001
+  },
+  {
+   "id": "J-02",
+   "title": "Junk appears as Clean categories; only rebuildable safe items start selected",
+   "ok": true,
+   "detail": "1/1 system-junk rows preselected",
+   "ms": 5058
+  },
+  {
+   "id": "J-03",
+   "title": "Locations that aren’t on this computer are not offered",
+   "ok": true,
+   "detail": "unavailable rows hidden",
+   "ms": 4893
+  },
+  {
+   "id": "J-04",
+   "title": "Cleaning rebuildable caches: preview by id, confirm, apply, undo",
+   "ok": true,
+   "detail": "2 preview(s), apply planId jplan_01HXYZ, undo op_01HABC",
+   "ms": 5018
+  },
+  {
+   "id": "J-05",
+   "title": "Leftovers are never preselected and use orphanApps, not paths",
+   "ok": true,
+   "detail": "{\"ids\":[],\"orphanApps\":[\"com.googlecode.iterm2\"],\"handling\":\"trash\"}",
+   "ms": 4402
+  },
+  {
+   "id": "J-06",
+   "title": "System-wide junk warns about the password and cannot be undone",
+   "ok": true,
+   "detail": "{\"ids\":[\"sys-library-caches\"]}",
+   "ms": 5345
+  },
+  {
+   "id": "J-07",
+   "title": "A password prompt that was cancelled is reported, not hidden",
+   "ok": true,
+   "detail": "Stopped /  / Stopped. Items already moved can still be undone.",
+   "ms": 4277
+  },
+  {
+   "id": "J-08",
+   "title": "Mixed selection: files use the file pipeline, junk uses the junk pipeline",
+   "ok": true,
+   "detail": "junk_preview, junk_preview, cleanup_preview, regenerable_folders_preview",
+   "ms": 2982
+  },
+  {
+   "id": "J-09",
+   "title": "Older backend without junk commands: Clean is unchanged, no junk calls",
+   "ok": true,
+   "detail": "no junk categories, no junk calls",
+   "ms": 4029
+  },
+  {
+   "id": "J-10",
+   "title": "Measuring problems are shown without blocking the rest of Clean",
+   "ok": true,
+   "detail": "other categories still shown",
+   "ms": 2722
+  },
+  {
+   "id": "J-11",
+   "title": "Landing total includes junk and its breakdown still works",
+   "ok": true,
+   "detail": "5.2 GB found, 54 items in 9 categories Large and old files 43 items 3.3 GB › Duplicate files 1 item 3.1 MB › Unnecessary files 10 items 1.9 ",
+   "ms": 3491
+  },
+  {
+   "id": "P-01",
+   "title": "Settings lists protected paths with the agreed wording; a missing one says Not found",
+   "ok": true,
+   "detail": "wording, two rows, Not found",
+   "ms": 2894
+  },
+  {
+   "id": "P-02",
+   "title": "Adding a path sends it as given and shows the returned list; adding it twice is fine",
+   "ok": true,
+   "detail": "one row after two adds",
+   "ms": 3291
+  },
+  {
+   "id": "P-03",
+   "title": "The backend's error messages are shown as given",
+   "ok": true,
+   "detail": "4 messages shown unchanged",
+   "ms": 3482
+  },
+  {
+   "id": "P-04",
+   "title": "A full list says so and the backend's message is shown",
+   "ok": true,
+   "detail": "input disabled, full line shown",
+   "ms": 2855
+  },
+  {
+   "id": "P-05",
+   "title": "Remove sends the path exactly as listed",
+   "ok": true,
+   "detail": "removed",
+   "ms": 2912
+  },
+  {
+   "id": "P-06",
+   "title": "Dropping a file or folder on the list protects it; a drop elsewhere does not",
+   "ok": true,
+   "detail": "inside → added, outside → ignored",
+   "ms": 3096
+  },
+  {
+   "id": "P-07",
+   "title": "Reminder is off by default; turning it on sends junk_nudge_set",
+   "ok": true,
+   "detail": "off → on",
+   "ms": 2868
+  },
+  {
+   "id": "J-12",
+   "title": "junk_sweep is never called on its own; Free up space now calls it once and explains",
+   "ok": true,
+   "detail": "Freed 734 MB by removing 3 items whose undo time had ended. 105 MB is still set aside and will be removed when its 7 days end.",
+   "ms": 5753
+  },
+  {
+   "id": "J-13",
+   "title": "Nothing ready: Free up space now says so in plain words",
+   "ok": true,
+   "detail": "Nothing was ready to remove yet. Nothing is set aside right now.",
+   "ms": 3225
+  },
+  {
+   "id": "J-14",
+   "title": "The pile-up line shows only when the reminder is on and suggested, and opens System junk",
+   "ok": true,
+   "detail": "line shown; Review it opens the review",
+   "ms": 2105
+  },
+  {
+   "id": "J-15",
+   "title": "No pile-up line when the reminder is off, even if suggested",
+   "ok": true,
+   "detail": "",
+   "ms": 4137
+  },
+  {
+   "id": "J-16",
+   "title": "The notice after a clean-up no longer says “system junk”, and a Trash-only run is undoable on a Mac",
+   "ok": true,
+   "detail": "You cleaned 62 items just now. 52 MB was moved to Trash. You can put it back from there. Undo",
+   "ms": 3279
+  },
+  {
+   "id": "J-17",
+   "title": "The “protected” word in the skipped line opens Settings → Folder access",
+   "ok": true,
+   "detail": "opened the protected list",
+   "ms": 3278
+  },
+  {
+   "id": "K-01",
+   "title": "History lists past junk clean-ups with Undo and the last Optimize run",
+   "ok": true,
+   "detail": "Junk clean-ups Junk clean-up · 63 items · Done · 3 days ago · 805 MB set aside · undo until 29/12/2026 Undo Leftovers of removed apps · 3 it",
+   "ms": 3091
+  },
+  {
+   "id": "K-02",
+   "title": "Optimize only runs when clicked, shows its steps, and Undo calls junk_undo with the op id",
+   "ok": true,
+   "detail": "optimize x1, undo op_01",
+   "ms": 3632
+  },
+  {
+   "id": "K-03",
+   "title": "An older backend without the new commands: Optimize and the clean-up list are hidden and never called",
+   "ok": true,
+   "detail": "buttons hidden",
+   "ms": 3045
+  },
+  {
+   "id": "K-04",
+   "title": "Settings: Add folder / Add file use the backend picker; a closed picker is not an error",
+   "ok": true,
+   "detail": "picked folder, file, closed picker",
+   "ms": 3682
+  },
+  {
+   "id": "K-05",
+   "title": "Windows: personal files wait in the holding folder (7 days, Undo), never described as Trash",
+   "ok": true,
+   "detail": "1 item isn’t proven unnecessary. FilePorter can’t tell whether you still need it: Old installers in Downloads. Some items may hold your own ",
+   "ms": 2645
+  },
+  {
+   "id": "K-06",
+   "title": "Windows: a Trash-only clean-up says Recycle Bin, not Trash",
+   "ok": true,
+   "detail": "You cleaned 62 items just now. 52 MB was moved to Recycle Bin. You can put it back from there. Undo",
+   "ms": 3859
+  },
+  {
+   "id": "K-07",
+   "title": "Item notes and size caveats are shown in the item's details",
+   "ok": true,
+   "detail": "note shown",
+   "ms": 3317
+  },
+  {
+   "id": "K-08",
+   "title": "Everything protected: a friendly message and a button to the protected list, no raw error code",
+   "ok": true,
+   "detail": "friendly message and link",
+   "ms": 5635
+  },
+  {
+   "id": "K-09",
+   "title": "R-081: a plan with protected items left out says how many, and the link opens the protected list",
+   "ok": true,
+   "detail": "line shown; link opens the list",
+   "ms": 6137
+  },
+  {
+   "id": "K-10",
+   "title": "R-081: no 'skipped' line when nothing was left out",
+   "ok": true,
+   "detail": "",
+   "ms": 5252
+  },
+  {
+   "id": "K-11",
+   "title": "R-078: 'Optimize suggested' and an Optimize button show only when the reminder is on and due",
+   "ok": true,
+   "detail": "banner shown; runs only on click",
+   "ms": 2531
+  },
+  {
+   "id": "K-12",
+   "title": "R-078: no 'Optimize suggested' when the reminder is off, or when it is on but not due",
+   "ok": true,
+   "detail": "",
+   "ms": 7676
+  },
+  {
+   "id": "K-13",
+   "title": "R-084: each leftover reason gets a tag; a library cache looks different; 'could not be asked' is a weaker warning",
+   "ok": true,
+   "detail": "tags shown",
+   "ms": 3617
+  },
+  {
+   "id": "K-14",
+   "title": "R-086: while a refresh runs there is a Cancel link; it calls junk_cancel and a cancelled refresh shows no error",
+   "ok": true,
+   "detail": "cancelled quietly",
+   "ms": 3168
+  },
+  {
+   "id": "K-15",
+   "title": "R-088: Stop in the clean-up dialog calls junk_cancel, and the result says items already moved can be undone",
+   "ok": true,
+   "detail": "Partly done 62 items cleaned up. 2 items skipped. Skipped: The app that owns it is open or could not be checked (2). Sto",
+   "ms": 3706
+  },
+  {
+   "id": "D-01",
+   "title": "The notice says the space is not free yet and offers Delete now",
+   "ok": true,
+   "detail": "You cleaned 62 items just now. 734 MB is kept for 7 days. You can undo. Your free space grows after the 7 days, or now if you delete them. Undo Delete now",
+   "ms": 3800
+  },
+  {
+   "id": "D-02",
+   "title": "Delete now asks first; Keep for undo cancels without calling junk_release",
+   "ok": true,
+   "detail": "",
+   "ms": 3572
+  },
+  {
+   "id": "D-03",
+   "title": "Confirming calls junk_release once with the op id and shows the freed size",
+   "ok": true,
+   "detail": "",
+   "ms": 3757
+  },
+  {
+   "id": "L-01",
+   "title": "Loading: history shows 'Loading history…' while the list is awaited, and it goes when it arrives",
+   "ok": true,
+   "detail": "skeleton announced, then gone",
+   "ms": 2351
+  },
+  {
+   "id": "L-02",
+   "title": "Loading: a plan preview that takes time says 'Checking what can be moved…' and the line goes when the preview opens",
+   "ok": true,
+   "detail": "status line shown, then gone",
+   "ms": 5075
+  },
+  {
+   "id": "L-03",
+   "title": "Loading: Settings shows 'Loading your protected list…' until the list arrives",
+   "ok": true,
+   "detail": "shown, then replaced by the list",
+   "ms": 2483
+  },
+  {
+   "id": "L-04",
+   "title": "Loading: Space insights shows 'Measuring known locations…' until the measurement arrives",
+   "ok": true,
+   "detail": "shown, then gone",
+   "ms": 2126
+  },
+  {
+   "id": "M-01",
+   "title": "Junk-only clean-up shows the 3 options, sends the chosen handling, and asks to confirm after choosing",
+   "ok": true,
+   "detail": "3 options, handling=reviewFolder sent, confirmation shown",
+   "ms": 4061
+  },
+  {
+   "id": "M-02",
+   "title": "The i panel names the app that holds each blocked item and where it is",
+   "ok": true,
+   "detail": "User application caches / com.spotify.client / 52 MB",
+   "ms": 3419
+  }
+ ]
+}

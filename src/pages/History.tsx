@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ClearOld } from "../components/history/ClearOld";
 import { DetailPanel } from "../components/history/DetailPanel";
 import { matchesFilter, matchesQuery, parseSampleWhen, retentionLine, type HistoryEntryView, type HistoryFilter } from "../components/history/feed";
 import { HistoryView } from "../components/history/HistoryView";
@@ -23,9 +23,7 @@ function History() {
   /** Sample-only rows undone in this session, and files put back one by one. */
   const [undoneSamples, setUndoneSamples] = useState<Set<string>>(new Set());
   const [putBack, setPutBack] = useState<Set<string>>(new Set());
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [limits, setLimits] = useState<Record<string, number>>({});
-  const [pruneDays, setPruneDays] = useState("90");
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const handledShortcut = useRef(0);
   const timers = useRef<number[]>([]);
   const firstSeen = useRef(new Map<string, number>());
@@ -44,7 +42,7 @@ function History() {
   const all = useMemo(() => {
     const ops = state.history.map((h) => sampleOperation({ ...h, detail: h.detail.replace(/\s*\(E_[A-Z_]+\)/g, "") }, seen(`op:${h.id}`, h.when)));
     const extras = extraSamples(now).map((entry): SampleOperation => undoneSamples.has(entry.key)
-      ? { ...entry, undoable: false, undone: true, status: { tone: "mut", icon: "undo", label: "Undone" } } : entry);
+      ? { ...entry, undoable: false, undone: true, outcome: "undone", outcomeText: "Undone" } : entry);
     const transfers = state.transfers.map((t) => sampleTransfer(t, seen(`tx:${t.id}`, t.when)));
     return [...ops, ...extras, ...transfers, ...extraTransfers(now)].sort((a, b) => b.at - a.at);
   }, [state.history, state.transfers, undoneSamples, now]);
@@ -59,7 +57,7 @@ function History() {
     handledShortcut.current = request.id;
     consumeShortcut(request.id);
     const latest = all.find((entry) => entry.undoable);
-    if (latest) setConfirm({ entryKey: latest.key, title: latest.title });
+    if (latest) setConfirm({ entryKey: latest.key, title: latest.title, detail: latest.detail });
     else toast("There’s nothing recent to undo.");
   }, [state.shortcutRequest, state.page, all, consumeShortcut, toast]);
 
@@ -67,7 +65,6 @@ function History() {
     const id = request.entryKey.replace(/^op:/, "");
     if (request.itemIds?.length) {
       setPutBack((previous) => new Set([...previous, ...request.itemIds!]));
-      setPicked(new Set());
       toast(`Put back ${count.toLocaleString()} ${count === 1 ? "file" : "files"}. Sample only, nothing was changed.`);
       return;
     }
@@ -106,32 +103,13 @@ function History() {
     }, 300));
   };
 
-  const renderDetail = (entry: HistoryEntryView) => {
-    const limit = limits[entry.key] ?? DETAIL_PAGE;
-    const more = () => setLimits((value) => ({ ...value, [entry.key]: limit + DETAIL_PAGE }));
-    if (entry.source === "transfer") {
-      return <DetailPanel items={sampleTransferItems(entry, limit)} total={entry.itemCount} hasMore={entry.itemCount > limit} onMore={more}
-        emptyText="No file list was kept for this transfer." />;
-    }
-    const sample = entry as SampleOperation;
-    const items = sampleOperationItems(sample, putBack, limit);
-    const total = sample.sample.count;
-    return (
-      <DetailPanel
-        summary={total > 0 ? <>
-          <span>{(total - sample.sample.skipped).toLocaleString()} done</span>
-          {sample.sample.skipped > 0 && <span>{sample.sample.skipped.toLocaleString()} skipped</span>}
-        </> : undefined}
-        items={items} total={total} hasMore={total > limit} onMore={more}
-        selected={picked} putBackDisabled={!!undoing || starting}
-        onSelect={(ids, on) => setPicked((previous) => { const next = new Set(previous); ids.forEach((id) => on ? next.add(id) : next.delete(id)); return next; })}
-        onPutBack={(itemIds) => setConfirm({ entryKey: entry.key, title: entry.title, itemIds })}
-        emptyText={entry.undoReason ? "File details for this entry were cleared." : "No file details are kept for this entry."}
-      />
-    );
+  /** `cursor` is how many files are listed already. */
+  const page = async (entry: HistoryEntryView, cursor = "0") => {
+    const from = Number(cursor), to = from + DETAIL_PAGE;
+    const items = entry.source === "transfer" ? sampleTransferItems(entry, to) : sampleOperationItems(entry as SampleOperation, putBack, to);
+    return { items: items.slice(from), nextCursor: items.length === to && to < entry.itemCount ? String(to) : undefined };
   };
 
-  const days = Math.round(Number(pruneDays));
   return (
     <HistoryView
       retention={retentionLine(90)}
@@ -143,21 +121,13 @@ function History() {
       hasMore={false} loadingMore={false} onLoadMore={() => {}}
       undoing={undoing} confirm={confirm} confirmStarting={starting}
       onAskUndo={setConfirm} onCancelUndo={() => setConfirm(null)} onConfirmUndo={startUndo}
-      onRetryTransfer={(entry) => toast(`Sample only. Nothing was sent to ${entry.deviceId ?? "the other computer"}.`)}
-      renderDetail={renderDetail}
+      onRetryTransfer={() => toast("Sample only. Nothing was sent.")}
+      loadUndo={(request, cursor) => page(all.find((entry) => entry.key === request.entryKey)!, cursor)}
+      openKey={openKey} onOpen={setOpenKey}
+      renderDetail={(entry) => <DetailPanel key={entry.key} load={(cursor) => page(entry, cursor)} version={putBack} total={entry.itemCount}
+        putBackDisabled={!!undoing || starting} onPutBack={() => setConfirm({ entryKey: entry.key, title: entry.title, choose: true })} />}
       headExtra={state.mode === "development" ? <StateSwitch page="history" options={[["loading", "Loading"], ["empty", "Empty"], ["error", "Error"]]} /> : undefined}
-      footer={
-        <details className="history-foot">
-          <summary>Clear old undo details<ChevronDown size={13} aria-hidden="true" /></summary>
-          <div className="history-foot-body">
-            <label>Older than
-              <input type="number" min={1} inputMode="numeric" aria-label="Days" value={pruneDays} onChange={(e) => setPruneDays(e.target.value)} />
-              days</label>
-            <button type="button" className="btn sm" disabled={!Number.isFinite(days) || days < 1} onClick={() => toast("Sample only. Nothing was cleared.")}>Clear</button>
-          </div>
-          <p>Entries stay listed, but you can no longer undo them or see their files.</p>
-        </details>
-      }
+      footer={<ClearOld onClear={() => toast("Sample only. Nothing was cleared.")} />}
     />
   );
 }
@@ -169,7 +139,7 @@ export const historyPage: PageDef = {
   spec: {
     purpose: "One list of everything FilePorter did: clean-ups, organizing, rule runs, undos, scans and transfers. The single place to review and reverse changes.",
     avail: [
-      "Newest first, grouped by day; search and filter chips (All, Clean up, Organize, Transfers, Scans)",
+      "Newest first, grouped by day; search and filter chips (All, Clean, Organize, Transfers, Scans)",
       "Undo when it is still safe, with a confirmation; otherwise “Can’t undo” and the reason",
       "Expand a row for its files and per-file outcome; put back selected files",
       "Transfers show Completed, Failed with reason and Retry, Declined or Cancelled",

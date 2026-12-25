@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { Copy, Folder, Info, Plus, ShieldCheck } from "lucide-react";
 import type { AppError } from "@bindings/AppError";
 import type { ConflictPolicy } from "@bindings/ConflictPolicy";
 import type { DuplicateAction } from "@bindings/DuplicateAction";
@@ -12,21 +11,27 @@ import { api } from "../backend/api";
 import { BACKEND_CONTRACT_VERSION } from "../backend/bootstrap";
 import { toAppError } from "../backend/call";
 import { hasCommand } from "../backend/features";
+import { JunkReminderGroup, ProtectedPathsGroup } from "../components/settings/ProtectedPaths";
+import { takeRequestedSection } from "../components/settings/nav";
 import { accessSummary, computerAccessSupported, coverage, homePickerTitle, useComputerAccess } from "../components/ComputerAccess";
 import { useFileViewSize } from "../components/FileVisuals";
-import { LifetimeStats } from "../components/LifetimeStats";
+import { ago, plural, size } from "../components/clean/model";
 import { SettingsActions } from "../components/SettingsActions";
 import { useUpdateCheck } from "../components/UpdateBanner";
-import { Keys, RetentionSelect, Segmented, SettingRow, SettingsGroup, SettingsMore, Status, Switch, describedBy, hintId } from "../components/settings/SettingsControls";
+import { PopMenu } from "../components/settings/PopMenu";
+import { Keys, RetentionSelect, SettingRow, SettingsGroup, SettingsMore, Status, Switch, describedBy, hintId } from "../components/settings/SettingsControls";
 import { SettingsLayout, SettingsSkeleton, type SettingsSectionDef } from "../components/settings/SettingsLayout";
 import { ThemeCards } from "../components/settings/ThemeCards";
 import { saveTheme } from "../data/themes";
 import { CATEGORY_LABELS } from "../lib/categoryFiles";
 import { errorDetail } from "../lib/duplicates";
-import { fmt, modKey } from "../lib/format";
+import { modKey } from "../lib/format";
 import { changedBackendSettings } from "../lib/settingsPrefs";
 import { kbpsToMegabytesPerSecond, megabytesPerSecondToKbps } from "../lib/transfers";
 import { useApp } from "../state/AppContext";
+import { Busy } from "../components/Busy";
+import type { FileViewSize } from "../lib/categoryFiles";
+import "../styles/design-settings.css";
 
 const lines = (values?: string[]) => (values ?? []).join("\n");
 // Keep a trailing empty line while typing so Enter starts a new entry; changedBackendSettings drops blanks before saving.
@@ -37,7 +42,7 @@ const SECTIONS: SettingsSectionDef<Section>[] = [
   { id: "general", label: "General" },
   { id: "folders", label: "Folder access" },
   { id: "appearance", label: "Appearance" },
-  { id: "scanning", label: "Scanning & exclusions" },
+  { id: "scanning", label: "Scanning" },
   { id: "transfers", label: "Transfers" },
   { id: "about", label: "About" },
 ];
@@ -73,6 +78,8 @@ export function LiveSettings() {
   }, [upToDate]);
   const [installing, setInstalling] = useState(false);
   const [section, setSection] = useState<Section>("general");
+  // Another screen can ask for a section (Settings stays mounted, so this runs whenever the page is shown).
+  useEffect(() => { if (state.page === "settings") { const wanted = takeRequestedSection(); if (wanted) setSection(wanted); } }, [state.page]);
   // Success messages clear themselves; errors stay until the next change or save.
   useEffect(() => {
     if (message?.type !== "success") return;
@@ -82,12 +89,13 @@ export function LiveSettings() {
   const [overview, setOverview] = useState<OverviewSummary | null>(null);
   const [viewSize, setViewSize] = useFileViewSize();
   useEffect(() => {
-    if (!hasCommand(state.backend?.ping, "overview_summary")) return;
+    // Settings stays mounted, so the totals are read again each time it opens.
+    if (state.page !== "settings" || !hasCommand(state.backend?.ping, "overview_summary")) return;
     let active = true;
     api.overviewSummary().then((value) => { if (active) setOverview(value); })
       .catch((e: unknown) => console.error("Could not load the overview summary.", e));
     return () => { active = false; };
-  }, [state.backend?.ping]);
+  }, [state.backend?.ping, state.page]);
   const dirty = Object.keys(patch).length > 0 || theme !== savedTheme;
   const nameError = draft ? nameProblem(draft.deviceName) : null;
 
@@ -230,41 +238,40 @@ export function LiveSettings() {
     if (!draft) return null;
     switch (section) {
       case "general": return <>
-        <SettingsGroup title="This computer">
-          <SettingRow id="device-name" title="Computer name" hint="What nearby computers see when you share files." error={nameError}>
+        <SettingsGroup>
+          <SettingRow id="device-name" title="Computer name" error={nameError}>
             <input id="device-name" className="st-input" type="text" value={draft.deviceName} maxLength={63} disabled={busy} autoComplete="off" spellCheck={false}
-              aria-invalid={!!nameError} aria-describedby={describedBy("device-name", true, nameError)} onChange={(e) => change({ deviceName: e.target.value })} />
+              title="What nearby computers see when you share files" aria-invalid={!!nameError} aria-describedby={describedBy("device-name", false, nameError)} onChange={(e) => change({ deviceName: e.target.value })} />
           </SettingRow>
-          <SettingRow id="conflict-policy" title="When a file name already exists" hint="Used when organising or moving files. Replacing always asks first.">
-            <select id="conflict-policy" className="st-select" value={draft.defaultConflictPolicy} disabled={busy} aria-describedby={hintId("conflict-policy")}
-              onChange={(e) => change({ defaultConflictPolicy: e.target.value as ConflictPolicy })}>
-              <option value="keepBoth">Keep both (add a number)</option><option value="skip">Skip the file</option><option value="replace">Replace (asks first)</option>
-            </select>
+          <SettingRow id="conflict-policy" title="If a file name already exists">
+            <PopMenu<ConflictPolicy> id="conflict-policy" label="If a file name already exists" value={draft.defaultConflictPolicy} disabled={busy} title="Used when organizing or moving files"
+              options={[["keepBoth", "Keep both"], ["skip", "Skip the file"], ["replace", "Replace, ask first"]]} onChange={(value) => change({ defaultConflictPolicy: value })} />
           </SettingRow>
-        </SettingsGroup>
-        <SettingsGroup title="History">
-          <SettingRow id="history-retention" title="Keep undo history for" hint="After this, entries stay listed but can’t be undone.">
+          <SettingRow id="history-retention" title="Keep undo history for" hint="After this, entries stay listed but can’t be undone">
             <RetentionSelect id="history-retention" value={draft.historyRetentionDays} disabled={busy} describedBy={hintId("history-retention")}
               onChange={(days) => change({ historyRetentionDays: Math.max(0, Math.round(days)) })} />
           </SettingRow>
         </SettingsGroup>
         <SettingsGroup title="What FilePorter has done for you">
-          {overview ? <LifetimeStats lifetime={overview.lifetime} />
-            : <SettingRow title="Nothing yet" hint="Space freed, duplicates removed and files organised appear here once FilePorter has cleaned up or organised files." />}
+          {overview ? <>
+            <SettingRow title="Space freed"><span className="st-value">{overview.lifetime.bytesFreed == null ? "Unavailable" : size(overview.lifetime.bytesFreed)}</span></SettingRow>
+            <SettingRow title="Duplicates removed"><span className="st-value">{overview.lifetime.duplicatesRemoved.toLocaleString()}</span></SettingRow>
+            <SettingRow title="Files organized"><span className="st-value">{overview.lifetime.filesOrganised.toLocaleString()}</span></SettingRow>
+          </> : <SettingRow title="Nothing yet" hint="Totals appear here once FilePorter has cleaned up or organized files" />}
         </SettingsGroup>
         {overview && <SettingsGroup title="At a glance">
-          <SettingRow title="Folders FilePorter can use" hint={`${overview.folders.length} ${overview.folders.length === 1 ? "folder" : "folders"}`}>
+          <SettingRow title="Last scan" hint={overview.latestScan ? `${overview.latestScan.folderName}, ${plural(overview.latestScan.filesScanned, "file")}` : undefined}>
+            <span className="st-value" title={overview.latestScan ? new Date(overview.latestScan.finishedAt).toLocaleString() : undefined}>{overview.latestScan ? ago(overview.latestScan.finishedAt) : "No scan yet"}</span>
+          </SettingRow>
+          <SettingRow title="Paired computers">
+            <span className="st-value">{overview.devices.paired ? `${overview.devices.online.toLocaleString()} of ${overview.devices.paired.toLocaleString()} online` : "None"}</span>
+          </SettingRow>
+          <SettingRow title="Folders FilePorter can use" hint={plural(overview.folders.length, "folder")}>
             <button type="button" className="btn st-btn" onClick={() => setSection("folders")}>Manage</button>
           </SettingRow>
-          <SettingRow title="Last scan" hint={overview.latestScan ? `${overview.latestScan.filesScanned.toLocaleString()} files · ${new Date(overview.latestScan.finishedAt).toLocaleString()}` : undefined}>
-            <span className="st-value quiet">{overview.latestScan ? overview.latestScan.folderName : "No scan yet"}</span>
-          </SettingRow>
-          <SettingRow title="Paired computers" hint={`${overview.devices.online} online now`}>
-            <span className="st-value">{overview.devices.paired.toLocaleString()}</span>
-          </SettingRow>
           {overview.folders.filter((folder) => folder.available && folder.freeBytes !== undefined && folder.totalBytes).slice(0, 3).map((folder) =>
-            <SettingRow key={folder.folderId} title={`Free space on ${folder.displayName}`} hint={`of ${fmt(folder.totalBytes!)}`}>
-              <span className="st-value">{fmt(folder.freeBytes!)}</span>
+            <SettingRow key={folder.folderId} title={`Free space on ${folder.displayName}`}>
+              <span className="st-value">{size(folder.freeBytes!)} of {size(folder.totalBytes!)}</span>
             </SettingRow>)}
         </SettingsGroup>}
       </>;
@@ -276,36 +283,38 @@ export function LiveSettings() {
         const homeGranted = !!home?.path && summary.homeCovered;
         const missing = access.locations.filter((location) => location.key !== "home" && location.path && coverage(location, folders).state === "missing");
         return <>
-          <p className="st-note"><ShieldCheck size={16} aria-hidden="true" /><span>FilePorter can only look at folders you’ve allowed. Changes here apply right away. Removing access never deletes or moves any files.</span></p>
-          <SettingsGroup title="Allowed folders">
-            {!foldersLoaded ? <SettingRow title="Loading folders…" />
-              : !folders.length ? <SettingRow title="No folders yet" hint="Add a folder so FilePorter can scan, clean up and organise it." />
+          <SettingsGroup title="Allowed folders" hint="FilePorter can only look inside these. Changes apply right away. Removing one never deletes or moves any files.">
+            {!foldersLoaded ? <SettingRow title={<Busy block={false}>Loading folders…</Busy>} />
+              : !folders.length ? <SettingRow title="No folders yet" hint="Add a folder so FilePorter can scan, clean up and organize it" />
               : folders.map((folder) => (
-                <SettingRow key={folder.id} title={<><Folder size={15} aria-hidden="true" />{folder.displayName}</>} hint={folder.path} hintClassName="path">
-                  {folder.available ? <Status tone="ok">Allowed</Status> : <Status tone="warn">Not reachable</Status>}
+                <SettingRow key={folder.id} title={folder.displayName} hintClassName="split"
+                  hint={<><span className={folder.available ? "st-state" : "st-state warn"}>{folder.available ? "Allowed" : "Not reachable"}</span><span className="st-path" title={folder.path}>{folder.path}</span></>}>
                   <button type="button" className="btn st-btn" disabled={busy || scanning} title={scanning ? "Wait for the current scan to finish" : undefined}
-                    aria-label={`Remove access to ${folder.displayName}`} onClick={() => { void revoke(folder); }}>Remove access</button>
+                    aria-label={`Remove access to ${folder.displayName}`} onClick={() => { void revoke(folder); }}>Remove Access</button>
                 </SettingRow>
               ))}
             {missing.map((location) => (
-              <SettingRow key={location.key} title={<><Folder size={15} aria-hidden="true" />{location.label}</>} hint={location.path} hintClassName="path">
+              <SettingRow key={location.key} title={location.label} hintClassName="split"
+                hint={<><span className="st-state">Not allowed</span><span className="st-path" title={location.path ?? undefined}>{location.path}</span></>}>
                 <button type="button" className="btn st-btn" disabled={busy} aria-label={`Allow access to ${location.label}`}
-                  onClick={() => { void grant(`Choose your ${location.label} folder, then click Open`); }}>Allow access</button>
+                  onClick={() => { void grant(`Choose your ${location.label} folder, then click Open`); }}>Allow Access…</button>
               </SettingRow>
             ))}
+            <div className="st-actions">
+              <button type="button" className="btn st-btn" disabled={busy} onClick={() => { void grant("Choose a folder for FilePorter to work with"); }}>
+                {picking === "folder" ? "Waiting for the picker…" : "Add a Folder…"}</button>
+            </div>
           </SettingsGroup>
-          <div className="st-actions">
-            <button type="button" className="btn st-btn" disabled={busy} onClick={() => { void grant("Choose a folder for FilePorter to work with"); }}>
-              <Plus size={14} aria-hidden="true" />{picking === "folder" ? "Waiting for the picker…" : "Add a folder…"}</button>
-          </div>
+          <ProtectedPathsGroup active={state.page === "settings" && section === "folders"} />
+          <JunkReminderGroup />
           <SettingsGroup title="Computer permissions">
-            <SettingRow title="Access to all your files"
+            <SettingRow title="Home folder"
               hint={picking === "home" && homeName ? `In the window that opened, click “${homeName}” under Locations, then click Open.`
-                : homeGranted ? "Your home folder is allowed, so FilePorter can reach Desktop, Documents, Downloads and your other folders."
-                : "Allow your home folder to include Desktop, Documents, Downloads, Pictures and your other folders in one step."}>
-              {homeGranted ? <Status tone="ok">Allowed</Status>
+                : homeGranted ? "Allowed. FilePorter can reach Desktop, Documents, Downloads and your other folders"
+                : "Includes Desktop, Documents, Downloads, Pictures and your other folders in one step"}>
+              {homeGranted ? null
                 : <button type="button" className="btn st-btn" disabled={busy || !foldersLoaded} onClick={() => { void grant(homePickerTitle(home?.path), "home"); }}>
-                  {picking === "home" ? "Waiting for the picker…" : "Allow home folder…"}</button>}
+                  {picking === "home" ? "Waiting for the picker…" : "Allow…"}</button>}
             </SettingRow>
             <SettingRow title={mac ? "Full Disk Access" : "Controlled folder access"}
               hint={mac ? "Lets FilePorter see protected places like Mail and Library. Optional. Turn it on in System Settings, Privacy & Security."
@@ -317,51 +326,45 @@ export function LiveSettings() {
       }
 
       case "appearance": return <>
-        <SettingsGroup title="Theme" hint="Preview a theme here. Save your changes to use it everywhere.">
+        <SettingsGroup title="Theme" hint="Changes the whole app when you save">
           <ThemeCards value={theme} disabled={busy || !settings} onChange={(next) => { setTheme(next); setMessage(null); }} />
         </SettingsGroup>
-        <SettingsGroup title="Display">
-          <SettingRow id="path-mode" title="Show file locations as" hint="How paths appear across the app.">
-            <select id="path-mode" className="st-select" value={draft.pathDisplayMode} disabled={busy} aria-describedby={hintId("path-mode")}
-              onChange={(e) => change({ pathDisplayMode: e.target.value as PathDisplayMode })}>
-              <option value="friendly">Friendly labels (Downloads › Work)</option>
-              <option value="short">Shortened path ({mac ? "…/Work/file" : "…\\Work\\file"})</option>
-              <option value="full">Full path</option>
-            </select>
+        <SettingsGroup>
+          <SettingRow id="path-mode" title="Show file locations as"
+            hint={draft.pathDisplayMode === "friendly" ? "Like Downloads › Work" : draft.pathDisplayMode === "short" ? (mac ? "Like …/Work/file" : "Like …\\Work\\file") : "Every folder, from the start of the disk"}>
+            <PopMenu<PathDisplayMode> id="path-mode" label="Show file locations as" value={draft.pathDisplayMode} disabled={busy} describedBy={hintId("path-mode")}
+              options={[["friendly", "Friendly labels"], ["short", "Shortened path"], ["full", "Full path"]]} onChange={(value) => change({ pathDisplayMode: value })} />
           </SettingRow>
-          <SettingRow title="File view size" hint="Used for file lists and previews. Applies straight away.">
-            <Segmented label="File view size" value={viewSize} onChange={setViewSize}
-              options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]] as const} />
+          <SettingRow id="view-size" title="File view size" hint="Applies at once">
+            <PopMenu<FileViewSize> id="view-size" label="File view size" value={viewSize} describedBy={hintId("view-size")}
+              options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]]} onChange={setViewSize} />
           </SettingRow>
         </SettingsGroup>
       </>;
 
       case "scanning": return <>
-        <SettingsGroup title="Scanning">
-          <SettingRow id="watch-folders" title="Watch folders for changes" hint="Tells you when files change after a scan.">
-            <Switch id="watch-folders" checked={draft.watchFolders} disabled={busy} describedBy={hintId("watch-folders")} onChange={(on) => change({ watchFolders: on })} />
+        <SettingsGroup>
+          <SettingRow id="watch-folders" title="Watch folders for changes">
+            <Switch id="watch-folders" checked={draft.watchFolders} disabled={busy} onChange={(on) => change({ watchFolders: on })} />
           </SettingRow>
-          <SettingRow id="duplicate-action" title="Remove duplicates by" hint="The method offered first when you remove duplicates.">
-            <select id="duplicate-action" className="st-select" value={draft.defaultDuplicateAction} disabled={busy} aria-describedby={hintId("duplicate-action")}
-              onChange={(e) => change({ defaultDuplicateAction: e.target.value as DuplicateAction })}>
-              <option value="trash">Moving to the {trashLabel}</option><option value="moveToReview">Moving to a review folder</option>
-            </select>
+          <SettingRow id="duplicate-action" title="Remove duplicates by">
+            <PopMenu<DuplicateAction> id="duplicate-action" label="Remove duplicates by" value={draft.defaultDuplicateAction} disabled={busy} title="The method offered first when you remove duplicates"
+              options={[["trash", `Moving to the ${trashLabel}`], ["moveToReview", "Moving to a review folder"]]} onChange={(value) => change({ defaultDuplicateAction: value })} />
           </SettingRow>
-          <SettingRow title="Dismissed suggestions" hint="Bring back suggestions you chose “Not now” for. Applies right away.">
-            <button type="button" className="btn st-btn" disabled={busy} onClick={() => { void restoreSuggestions(); }}>Show them again</button>
+          <SettingRow title="Dismissed suggestions" hint="Brings back the ones you chose Not Now for. Applies at once">
+            <button type="button" className="btn st-btn" disabled={busy} onClick={() => { void restoreSuggestions(); }}>Show Again</button>
           </SettingRow>
         </SettingsGroup>
-        <SettingsGroup title="Exclusions" hint="Duplicate checks skip these. Nothing in them is changed.">
-          <SettingRow id="dup-exclude-folders" title="Never check these folders" hint="One per line, inside a folder you’ve allowed, like code/archive." stack>
-            <textarea id="dup-exclude-folders" className="st-textarea" rows={3} disabled={busy} value={lines(draft.duplicateExclusions?.folders)} aria-describedby={hintId("dup-exclude-folders")}
-              onChange={(e) => change({ duplicateExclusions: { folders: parseLines(e.target.value), patterns: draft.duplicateExclusions?.patterns ?? [] } })} />
-          </SettingRow>
-          <SettingRow id="dup-exclude-patterns" title="Never check these names" hint="One per line. Wildcards allowed, like *.tf or LICENSE." stack>
-            <textarea id="dup-exclude-patterns" className="st-textarea" rows={3} disabled={busy} value={lines(draft.duplicateExclusions?.patterns)} aria-describedby={hintId("dup-exclude-patterns")}
-              onChange={(e) => change({ duplicateExclusions: { folders: draft.duplicateExclusions?.folders ?? [], patterns: parseLines(e.target.value) } })} />
-          </SettingRow>
-        </SettingsGroup>
-        <SettingsMore title="File categories" hint="Add extensions to a category, separated by commas, like heic, raw. Applies from the next scan.">
+        <SettingRow id="dup-exclude-folders" title="Never check these folders" hint="One per line, inside a folder you’ve allowed, like code/archive. Duplicate checks skip them" stack>
+          <textarea id="dup-exclude-folders" className="st-textarea" rows={3} disabled={busy} value={lines(draft.duplicateExclusions?.folders)} aria-describedby={hintId("dup-exclude-folders")}
+            onChange={(e) => change({ duplicateExclusions: { folders: parseLines(e.target.value), patterns: draft.duplicateExclusions?.patterns ?? [] } })} />
+        </SettingRow>
+        <SettingRow id="dup-exclude-patterns" title="Never check these names" hint="One per line. Use * for any text, like *.tf or LICENSE" stack>
+          <textarea id="dup-exclude-patterns" className="st-textarea" rows={3} disabled={busy} value={lines(draft.duplicateExclusions?.patterns)} aria-describedby={hintId("dup-exclude-patterns")}
+            onChange={(e) => change({ duplicateExclusions: { folders: draft.duplicateExclusions?.folders ?? [], patterns: parseLines(e.target.value) } })} />
+        </SettingRow>
+        <SettingsMore title="File categories" hint="Add extensions to a category, separated by commas, like heic, raw. Applies from the next scan."
+          show={`Show ${Object.keys(CATEGORY_LABELS).length - 1} Categories`} hide="Hide Categories" reveal={Object.keys(fieldErrors).length > 0}>
           {(Object.keys(CATEGORY_LABELS) as FileKind[]).filter((kind) => kind !== "other").map((kind) => {
             const id = `category-${kind}`;
             const problem = fieldErrors[id];
@@ -378,7 +381,7 @@ export function LiveSettings() {
             </SettingRow>;
           })}
           <div className="st-actions">
-            <button type="button" className="btn st-btn" disabled={busy || !Object.keys(draft.categoryExtensions).length} onClick={() => change({ categoryExtensions: {} })}>Reset to built-in categories</button>
+            <button type="button" className="btn st-btn" disabled={busy || !Object.keys(draft.categoryExtensions).length} onClick={() => change({ categoryExtensions: {} })}>Reset to Built-in Categories</button>
           </div>
         </SettingsMore>
       </>;
@@ -386,27 +389,22 @@ export function LiveSettings() {
       case "transfers": {
         const limit = draft.bandwidthLimitKbps ? kbpsToMegabytesPerSecond(draft.bandwidthLimitKbps) : "";
         return <>
-          <SettingsGroup title="Sharing">
-            <SettingRow id="discoverable" title="Visible to nearby computers" hint="When off, new pairing requests are refused. Paired computers can still send.">
+          <SettingsGroup>
+            <SettingRow id="discoverable" title="Visible to nearby computers" hint="When off, new pairing requests are refused. Paired computers can still send">
               <Switch id="discoverable" checked={draft.discoverable} disabled={busy} describedBy={hintId("discoverable")} onChange={(on) => change({ discoverable: on })} />
             </SettingRow>
-            {state.backend?.capabilities.keepAwake && <SettingRow id="keep-awake" title="Stay awake during transfers" hint={mac ? "Closing the lid still puts the computer to sleep." : "Closing the lid or pressing the power button still sleeps the computer."}>
+            {state.backend?.capabilities.keepAwake && <SettingRow id="keep-awake" title="Stay awake during transfers" hint={mac ? "Closing the lid still puts the computer to sleep" : "Closing the lid or pressing the power button still sleeps the computer"}>
               <Switch id="keep-awake" checked={draft.keepAwakeDuringTransfers} disabled={busy} describedBy={hintId("keep-awake")} onChange={(on) => change({ keepAwakeDuringTransfers: on })} />
             </SettingRow>}
-          </SettingsGroup>
-          <SettingsGroup title="Limits and location">
-            <SettingRow id="upload-limit" title="Upload speed limit" hint="Leave empty for no limit.">
+            <SettingRow id="upload-limit" title="Upload speed limit" hint="In MB/s. Leave empty for no limit">
               <input id="upload-limit" className="st-input num" type="number" inputMode="decimal" min={0} step={0.5} placeholder="None" disabled={busy}
-                aria-describedby={`${hintId("upload-limit")} upload-limit-unit`} value={limit}
+                aria-describedby={hintId("upload-limit")} value={limit}
                 onChange={(e) => change({ bandwidthLimitKbps: megabytesPerSecondToKbps(Math.max(0, Number(e.target.value) || 0)) })} />
-              <span className="st-unit" id="upload-limit-unit">MB/s</span>
             </SettingRow>
-            <SettingRow id="receive-folder" title="Save received files to" hint="Choose one of the folders you’ve allowed.">
-              <select id="receive-folder" className="st-select" value={draft.defaultReceiveFolderId ?? ""} disabled={busy || !foldersLoaded} aria-describedby={hintId("receive-folder")}
-                onChange={(e) => change({ defaultReceiveFolderId: e.target.value || undefined })}>
-                <option value="">Downloads (default)</option>
-                {folders.filter((folder) => folder.available || folder.id === draft.defaultReceiveFolderId).map((folder) => <option key={folder.id} value={folder.id}>{folder.displayName}</option>)}
-              </select>
+            <SettingRow id="receive-folder" title="Save received files to">
+              <PopMenu id="receive-folder" label="Save received files to" value={draft.defaultReceiveFolderId ?? ""} disabled={busy || !foldersLoaded} title="Choose one of the folders you’ve allowed"
+                options={[["", "Downloads"], ...folders.filter((folder) => folder.available || folder.id === draft.defaultReceiveFolderId).map((folder) => [folder.id, folder.displayName] as const)]}
+                onChange={(value) => change({ defaultReceiveFolderId: value || undefined })} />
             </SettingRow>
           </SettingsGroup>
         </>;
@@ -430,34 +428,31 @@ export function LiveSettings() {
             : import.meta.env.DEV ? "Development builds don’t update themselves. Installed releases check at launch and daily."
             : `Checked at launch and once a day. Last checked: ${updates.lastChecked ? updates.lastChecked.toLocaleString() : "not yet in this session"}.`);
         return <>
-          <SettingsGroup title="FilePorter">
-            <SettingRow title="Version" hint={`${import.meta.env.DEV ? "Development build" : "Release build"}${system ? ` on ${system}` : ""}`}>
-              <span className="st-value">{ping?.appVersion ?? "Unknown"}</span>
-            </SettingRow>
-            <SettingRow title={updates.update ? `Version ${updates.update.version} is available` : "Software update"} hint={updateHint}>
+          <SettingsGroup>
+            <SettingRow title={ping?.appVersion ? `FilePorter ${ping.appVersion}` : "FilePorter"} hint={`${import.meta.env.DEV ? "Development build" : "Release build"}${system ? `, ${system}` : ""}`} />
+            <SettingRow title={updates.update ? `Version ${updates.update.version} is available` : "Updates"} hint={updateHint}>
               {!updates.supported ? <Status tone="mute">Not available in this version</Status>
-                : updates.update ? <button type="button" className="btn pri st-btn" disabled={installing} onClick={() => { void installUpdate(); }}>{installing ? "Updating…" : "Restart to update"}</button>
-                : <>{upToDate && <Status tone="ok">Up to date</Status>}
-                  <button type="button" className="btn st-btn" disabled={checkingUpdate} onClick={() => { void checkUpdates(); }}>{checkingUpdate ? "Checking…" : "Check for updates"}</button></>}
+                : updates.update ? <button type="button" className="btn pri st-btn" disabled={installing} onClick={() => { void installUpdate(); }}>{installing ? "Updating…" : "Restart to Update"}</button>
+                : <button type="button" className="btn st-btn" disabled={checkingUpdate} onClick={() => { void checkUpdates(); }}>{checkingUpdate ? "Checking…" : "Check for Updates"}</button>}
             </SettingRow>
-          </SettingsGroup>
-          <SettingsGroup title="Keyboard shortcuts">
-            <SettingRow title="Choose a folder to scan"><Keys keys={[mod, "O"]} /></SettingRow>
-            <SettingRow title="Search files"><Keys keys={[mod, "F"]} /></SettingRow>
-            <SettingRow title="Undo the latest change"><Keys keys={[mod, "Z"]} /></SettingRow>
-            <SettingRow title="Clean up or remove the selection" hint="Always asks before anything is removed."><Keys keys={[mod, "Delete"]} /></SettingRow>
-            <SettingRow title="Close a dialog"><Keys keys={["Esc"]} /></SettingRow>
-          </SettingsGroup>
-          <SettingsGroup title="Support">
-            <SettingRow title="Diagnostics" hint="Versions and capabilities only. No file names or paths.">
-              <button type="button" className="btn st-btn" onClick={() => {
+            <SettingRow title="Diagnostics" hint="For support requests. Versions and capabilities only, no file names or paths">
+              <button type="button" className="btn st-btn" aria-label="Copy diagnostics" onClick={() => {
                 navigator.clipboard.writeText(JSON.stringify(diagnostics, null, 2))
                   .then(() => setMessage({ type: "success", text: "Diagnostics copied. Paste them into a bug report." }))
                   .catch(() => setMessage({ type: "error", text: "Couldn’t copy diagnostics." }));
-              }}><Copy size={14} aria-hidden="true" />Copy diagnostics</button>
+              }}>Copy</button>
             </SettingRow>
           </SettingsGroup>
-          <SettingsMore title="Connection and system details">
+          <SettingsGroup title="Keyboard shortcuts">
+            <SettingRow title="Settings"><Keys keys={[mod, ","]} /></SettingRow>
+            <SettingRow title="Choose a folder"><Keys keys={[mod, "O"]} /></SettingRow>
+            <SettingRow title="Search"><Keys keys={[mod, "F"]} /></SettingRow>
+            <SettingRow title="Undo the latest action"><Keys keys={[mod, "Z"]} /></SettingRow>
+            <SettingRow title="Clean or remove the selection" hint="Always asks before anything is removed"><Keys keys={[mod, "Delete"]} /></SettingRow>
+            <SettingRow title="Make everything larger or smaller"><Keys keys={[mod, "+"]} /><Keys keys={[mod, "−"]} /></SettingRow>
+            <SettingRow title="Close Settings or a dialog"><Keys keys={["Esc"]} /></SettingRow>
+          </SettingsGroup>
+          <SettingsMore title="System details">
             {!ping ? <SettingRow title="Backend" hint={state.backendError ?? "Connecting…"} />
               : <>
                 <SettingRow title="Backend contract" hint={contractOk ? "Matches this app" : `This app expects ${BACKEND_CONTRACT_VERSION}`}>
@@ -489,8 +484,8 @@ export function LiveSettings() {
     {message && <div className={`banner ${message.type === "error" ? "err" : "ok"}`} role={message.type === "error" ? "alert" : "status"}>{message.text}</div>}
     {failure && <div className="banner err" role="alert">
       <span>{failure.code === "E_INTERNAL" ? "Something went wrong. Please try again." : failure.message}</span>
-      {!draft && error?.retryable ? <button type="button" className="btn sm" onClick={() => { void load(); }}>Try again</button>
-        : !error && <button type="button" className="btn sm" onClick={() => access.setError(null)}>Dismiss</button>}
+      {!draft && error?.retryable ? <button type="button" className="btn st-btn" onClick={() => { void load(); }}>Try Again</button>
+        : !error && <button type="button" className="btn st-btn" onClick={() => access.setError(null)}>Dismiss</button>}
     </div>}
     {!draft && !error && <p className="sr" role="status">Loading settings…</p>}
   </>;
@@ -498,8 +493,8 @@ export function LiveSettings() {
   return (
     <SettingsLayout theme={theme} sub="Choose how FilePorter works on this computer. Most changes apply when you save them."
       sections={SECTIONS} section={section} onSection={setSection} banners={banners}
-      footer={<SettingsActions dirty={dirty} busy={busy} problem={nameError ? "Add a computer name to save." : null} onSave={() => { void save(); }} onDiscard={discard} />}>
-      {draft ? content() : error ? <p className="st-note"><Info size={16} aria-hidden="true" /><span>Settings couldn’t be loaded. Your saved settings haven’t changed.</span></p> : <SettingsSkeleton />}
+      footer={<SettingsActions dirty={dirty} busy={busy} problem={nameError ? "Enter a computer name to save" : null} onSave={() => { void save(); }} onDiscard={discard} />}>
+      {draft ? content() : error ? <p className="st-note-muted">Settings couldn’t be loaded. Your saved settings haven’t changed.</p> : <SettingsSkeleton />}
     </SettingsLayout>
   );
 }

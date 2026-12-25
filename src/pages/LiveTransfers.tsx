@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, Clock, Search, Square, Undo2, X } from "lucide-react";
 import type { AppError } from "@bindings/AppError";
 import type { GrantedFolder } from "@bindings/GrantedFolder";
 import type { TransferIncoming } from "@bindings/TransferIncoming";
@@ -12,13 +12,16 @@ import { FileListView } from "../components/FileListView";
 import { KeepAwakeNote } from "../components/KeepAwakeNote";
 import { createThumbnailLoader, inferFileKind } from "../lib/categoryFiles";
 import { fmt } from "../lib/format";
-import { ACTIVE_TRANSFER_STATES, resumeErrorMessage, resumeNeedsRetry, transferSpeed } from "../lib/transfers";
+import { ACTIVE_TRANSFER_STATES, resumeErrorMessage, resumeNeedsRetry, transferStateLabel } from "../lib/transfers";
 import { useApp } from "../state/AppContext";
 import { useSharing } from "../state/SharingContext";
-import { FILE_ICONS } from "../components/FileVisuals";
-import { DeviceIcon, TransferBar, TransferRoute, TransferStatus } from "../components/ShareVisuals";
+import { useTransferProgress } from "../state/transferProgress";
+import { PopMenu } from "../components/settings/PopMenu";
+import { TransferBar } from "../components/ShareVisuals";
+import { Busy } from "../components/Busy";
+import { aboutItem, speedAndTime, XferHead } from "./xferHead";
 
-function IncomingCard({ item, resumed }: { item: TransferIncoming; resumed: boolean }) {
+function IncomingCard({ item, resumed, head }: { item: TransferIncoming; resumed: boolean; head: boolean }) {
   const { state } = useApp();
   const { accept, decline } = useSharing();
   const [folders, setFolders] = useState<GrantedFolder[]>([]);
@@ -40,28 +43,27 @@ function IncomingCard({ item, resumed }: { item: TransferIncoming; resumed: bool
   };
   const parts = item.defaultDest.split(/[\\/]/).filter(Boolean).slice(-2);
   const destination = state.pathMode === "full" ? item.defaultDest : state.pathMode === "short" ? `…/${parts.join("/")}` : parts.join(" › ");
+  const total = `${item.fileCount.toLocaleString()} ${item.fileCount === 1 ? "file" : "files"}, ${fmt(item.totalBytes)}`;
   return (
-    <section className="share-panel share-incoming" aria-label={`Incoming from ${item.device.name}`}>
-      <div className="share-panel-head">
-        <DeviceIcon os={item.device.os} online />
-        <div><b>{item.device.name} wants to send {item.fileCount.toLocaleString()} {item.fileCount === 1 ? "file" : "files"}</b>
-          <div className="share-meta">{fmt(item.totalBytes)} · <TransferRoute from={item.device.name} to="This computer" active={false} /></div></div>
+    <section className="xfer-section share-incoming" aria-label={`Incoming from ${item.device.name}`}>
+      {head && <XferHead sub={`${item.device.name} wants to send ${total}`} />}
+      <div className="xfer-list">
+        {item.items.map((entry, index) => <div key={`${entry.name}:${index}`} className="xfer-line">
+          <span className="xfer-line-text"><b title={entry.name}>{entry.name}</b><span>{aboutItem(entry)}</span></span><span className="xfer-fig">{fmt(entry.sizeBytes)}</span>
+        </div>)}
+        {!resumed && <div className="xfer-group" role="radiogroup" aria-label="Save to">
+          <h2 className="xfer-group-title">Save to</h2>
+          <button type="button" role="radio" aria-checked={folderId === ""} className="xfer-line radio" onClick={() => setFolderId("")}><span className="xfer-radio" aria-hidden="true" /><span className="xfer-line-text"><b>{parts[parts.length - 1] ?? "Default folder"}</b><span>Default, {destination}</span></span></button>
+          {folders.filter((folder) => folder.path !== item.defaultDest).map((folder) => <button key={folder.id} type="button" role="radio" aria-checked={folderId === folder.id} className="xfer-line radio" onClick={() => setFolderId(folder.id)}><span className="xfer-radio" aria-hidden="true" /><span className="xfer-line-text"><b>{folder.displayName}</b></span></button>)}
+        </div>}
       </div>
-      <FileListView revision={item.transferId} items={item.items.map((entry, index) => ({
-        file: { id: String(index), name: entry.name, kind: inferFileKind(entry.name), size: entry.sizeBytes, path: "" },
-        folder: entry.isFolder, description: entry.isFolder ? `${entry.fileCount} files` : undefined,
-      }))} />
-      {error && <div className="banner err" role="alert">{error.code === "E_INTERNAL" ? "Could not process the transfer." : error.message} ({error.code}){error.code === "E_DISK_FULL" && !resumed && " Choose another folder, or free up space and accept again."}</div>}
-      {resumed && <p className="small muted">This transfer continues into the folder you chose before.</p>}
-      <div className="row">
-        {!resumed && <><label htmlFor={`dest-${item.transferId}`}>Save to</label>
-        <select id={`dest-${item.transferId}`} value={folderId} onChange={(e) => setFolderId(e.target.value)}>
-          <option value="">Default folder ({destination})</option>
-          {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.displayName}</option>)}
-        </select></>}
-        <span className="flex-1"></span>
-        <button className="btn" disabled={busy} onClick={() => { void respond(false); }}>Decline</button>
-        <button className="btn pri" disabled={busy} onClick={() => { void respond(true); }}>Accept</button>
+      <div className="xfer-foot">
+        {error && <div className="banner err" role="alert">{error.code === "E_INTERNAL" ? "Could not process the transfer." : error.message} ({error.code}){error.code === "E_DISK_FULL" && !resumed && " Choose another folder, or free up space and accept again."}</div>}
+        {resumed && <p className="xfer-note">This transfer continues into the folder you chose before.</p>}
+        <div className="xfer-btns">
+          <button className="btn pri" disabled={busy} onClick={() => { void respond(true); }}>Accept</button>
+          <button className="btn" disabled={busy} onClick={() => { void respond(false); }}>Decline</button>
+        </div>
       </div>
     </section>
   );
@@ -88,7 +90,7 @@ function TransferItems({ transferId }: { transferId: string }) {
   };
   useEffect(() => { void fetchPage(); }, [transferId]);
   if (error) return <div className="banner err" role="alert">{error.message} ({error.code})</div>;
-  if (!items) return <p className="small muted">Loading files…</p>;
+  if (!items) return <Busy>Loading files…</Busy>;
   if (!items.length) return <p className="small muted">No file list is available for this transfer.</p>;
   return <>
     <FileListView revision={transferId} load={load} items={items.map((entry) => ({
@@ -102,6 +104,8 @@ function TransferItems({ transferId }: { transferId: string }) {
 export type TransfersView = "incoming" | "outgoing" | "history";
 const HISTORY_FILTERS = [["all", "All"], ["completed", "Completed"], ["failed", "Failed"], ["declined", "Declined"], ["cancelled", "Cancelled"]] as const;
 
+const PAGE = 50;
+const DAY = 86_400_000;
 const EMPTY: Record<TransfersView, { title: string; text: string }> = {
   incoming: { title: "No incoming requests", text: "When another computer sends you files, requests will appear here." },
   outgoing: { title: "No outgoing transfers", text: "Files you send will appear here while they’re on their way." },
@@ -113,27 +117,55 @@ export function LiveTransfers({ view }: { view: TransfersView }) {
   const { state, go } = useApp();
   const canListItems = hasCommand(state.backend?.ping, "transfer_items");
   const canResume = hasCommand(state.backend?.ping, "transfer_resume");
-  const { incoming, transferVersion, transferProgress, resumeTransfer, retryTransfer } = useSharing();
+  const { incoming, transferVersion, resumeTransfer, retryTransfer } = useSharing();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [resumeFailed, setResumeFailed] = useState<Record<string, AppError>>({});
-  const [entries, setEntries] = useState<TransferSummary[]>([]);
-  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  /** null until the first page arrives. */
+  const [entries, setEntries] = useState<TransferSummary[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string>();
-  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<(typeof HISTORY_FILTERS)[number][0]>("all");
-  const cursor = cursors[cursors.length - 1];
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    api.transfersList({ limit: 50, ...(cursor ? { cursor } : {}) })
-      .then((page) => { if (active) { setEntries(page.items); setNextCursor(page.nextCursor); } })
-      .catch((e: unknown) => { if (active) { setEntries([]); setNextCursor(undefined); setError(toAppError(e)); } })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [cursor, transferVersion]);
+  const generation = useRef(0);
+  const loaded = useRef(0);
+
+  // Loads the newest page, and again whenever a transfer changes state: then as many as were already on screen, which
+  // stay there until the new ones arrive.
+  const refresh = useCallback(async () => {
+    const id = ++generation.current;
+    setLoadingMore(false);
+    try {
+      const items: TransferSummary[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await api.transfersList({ limit: PAGE, ...(cursor ? { cursor } : {}) });
+        if (id !== generation.current) return;
+        items.push(...page.items);
+        cursor = page.nextCursor;
+      } while (cursor && items.length < loaded.current);
+      loaded.current = items.length;
+      setEntries(items);
+      setNextCursor(cursor);
+      setLoadError(null);
+    } catch (e) { if (id === generation.current) setLoadError(toAppError(e)); }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh, transferVersion]);
+  useEffect(() => () => { generation.current++; }, []);
+  const loadOlder = useCallback(async (cursor: string) => {
+    const id = generation.current;
+    setLoadingMore(true);
+    try {
+      const page = await api.transfersList({ limit: PAGE, cursor });
+      if (id !== generation.current) return;
+      setEntries((previous) => { const all = [...(previous ?? []), ...page.items]; loaded.current = all.length; return all; });
+      setNextCursor(page.nextCursor);
+      setLoadError(null);
+    } catch (e) { if (id === generation.current) setLoadError(toAppError(e)); }
+    finally { if (id === generation.current) setLoadingMore(false); }
+  }, []);
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -142,37 +174,48 @@ export function LiveTransfers({ view }: { view: TransfersView }) {
     finally { setBusy(false); }
   };
   const needle = query.trim().toLowerCase();
-  const shown = entries.filter((entry) => {
+  const shown = (entries ?? []).filter((entry) => {
     const active = ACTIVE_TRANSFER_STATES.includes(entry.state);
     if (view === "incoming") return active && entry.direction === "received";
-    if (view === "outgoing") return active && entry.direction === "sent";
+    // One that just ended stays for a day, so a failed one can be tried again where it was last seen.
+    if (view === "outgoing") return entry.direction === "sent" && (active || Date.now() - Date.parse(entry.finishedAt ?? entry.startedAt) < DAY);
     if (active) return false;
     if (status !== "all" && entry.state !== status) return false;
     return !needle || entry.title.toLowerCase().includes(needle) || entry.deviceName.toLowerCase().includes(needle);
   });
   const requests = view === "incoming" ? incoming : [];
   const empty = EMPTY[view];
-  const paged = cursors.length > 1 || !!nextCursor;
+  const filtering = view === "history" && (!!needle || status !== "all");
+  const hasDone = !!entries?.some((entry) => !ACTIVE_TRANSFER_STATES.includes(entry.state));
+  // The list comes in pages, so a search or filter keeps going through older ones until it has found enough.
+  const searching = filtering && !!nextCursor && !loadError && shown.length < 20;
+  useEffect(() => { if (searching && nextCursor && !loadingMore) void loadOlder(nextCursor); }, [searching, nextCursor, loadingMore, loadOlder]);
+  const failure = error ?? loadError;
+  const none = !shown.length && !requests.length;
+  const older = nextCursor && !searching && <button className="btn sm" disabled={loadingMore} onClick={() => { void loadOlder(nextCursor); }}>{loadingMore ? "Loading…" : "Show Older Transfers"}</button>;
   return (
-    <div className="share-page xfer-view">
-      {view === "history" && (entries.some((entry) => !ACTIVE_TRANSFER_STATES.includes(entry.state)) || needle || status !== "all") && <div className="xfer-filters">
-        <label className="scn-search"><Search size={14} aria-hidden="true" /><input type="search" aria-label="Search transfers" placeholder="Search by name or computer…" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-        <div className="seg" role="radiogroup" aria-label="Status">{HISTORY_FILTERS.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={status === value} className={status === value ? "on" : ""} onClick={() => setStatus(value)}>{label}</button>)}</div>
+    <div className={requests.length + (shown.length ? 1 : 0) > 1 ? "share-page xfer-view many" : "share-page xfer-view"}>
+      {view === "incoming" && !requests.length && entries && <XferHead sub={shown.length ? "Files on their way to this computer" : "No incoming requests"} />}
+      {view === "history" && (hasDone || filtering) && <div className="xfer-filters">
+        <label className="xfer-search"><Search size={18} aria-hidden="true" /><input type="search" aria-label="Search transfers" placeholder="Search transfers" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+        <PopMenu className="xfer-pop" label="Show" value={status} options={HISTORY_FILTERS} onChange={setStatus} />
       </div>}
-      {requests.map((item) => <IncomingCard key={item.transferId} item={item} resumed={entries.some((entry) => entry.transferId === item.transferId)} />)}
-      {view !== "history" && shown.length > 0 && <KeepAwakeNote />}
-      {error && <div className="op-banner err" role="alert"><div className="op-banner-body"><b>Couldn’t load or update transfers</b><span>{error.code === "E_INTERNAL" ? "Something unexpected went wrong." : error.message}</span></div></div>}
-      {loading ? <ul className="xfer-list" aria-label="Loading transfers">{Array.from({ length: 3 }, (_, index) => <li key={index} className="xfer-row xfer-skeleton"><span /><span /></li>)}</ul>
-        : !error && !shown.length && !requests.length ? <div className="xfer-empty"><b>{needle || status !== "all" ? "No matching transfers" : empty.title}</b><p>{needle || status !== "all" ? "Try another search or status." : empty.text}</p>{view !== "incoming" && !needle && status === "all" && <button className="btn sm pri" onClick={() => go("send")}>Send files</button>}</div> : (
-        <>
+      {requests.map((item, index) => <IncomingCard key={item.transferId} item={item} head={index === 0} resumed={!!entries?.some((entry) => entry.transferId === item.transferId)} />)}
+      {failure && <div className="op-banner err" role="alert"><div className="op-banner-body"><b>{error ? "Couldn’t update the transfer" : "Couldn’t load transfers"}</b><span>{failure.code === "E_INTERNAL" ? "Something unexpected went wrong." : failure.message}</span></div>
+        {error ? <button className="op-dismiss" aria-label="Dismiss" onClick={() => setError(null)}>×</button> : <button className="btn sm" onClick={() => { void refresh(); }}>Try Again</button>}</div>}
+      {!entries ? !loadError && <ul className="xfer-list" aria-label="Loading transfers">{Array.from({ length: 3 }, (_, index) => <li key={index} className="xfer-row xfer-skeleton"><span /><span /></li>)}</ul>
+        : none ? <div className="xfer-section">{searching || (filtering && loadingMore) ? <div className="xfer-empty" role="status"><b>Looking through older transfers…</b></div>
+          : <div className="xfer-empty"><b>{filtering ? "No transfers match" : empty.title}</b><p>{filtering ? "Try another search or status." : nextCursor ? `None among the newest ${entries.length.toLocaleString()} transfers.` : empty.text}</p></div>}
+          {((view !== "incoming" && !filtering) || nextCursor) && <div className="xfer-foot"><div className="xfer-btns">{view !== "incoming" && !filtering && <button className="btn pri" onClick={() => go("send")}>Send Something</button>}{older}</div></div>}</div> : shown.length > 0 && (
+        <div className="xfer-section">
+          <div className="xfer-list">
           {(["active", "done"] as const).map((group) => {
             const list = shown.filter((entry) => (group === "active") === ACTIVE_TRANSFER_STATES.includes(entry.state));
             if (!list.length) return null;
             return <section key={group} aria-label={group === "active" ? "Active transfers" : "Earlier transfers"}>
-              {view === "incoming" && requests.length > 0 && <h2 className="ov-section-title">Arriving now</h2>}
-              <ul className="xfer-list">
+              {view === "incoming" && requests.length > 0 && <h2 className="xfer-group-title">Arriving now</h2>}
+              <ul className="xfer-rows">
                 {list.map((entry, rowIndex) => {
-                  const progress = transferProgress[entry.transferId];
                   const active = ACTIVE_TRANSFER_STATES.includes(entry.state);
                   const retryable = entry.direction === "sent" && (entry.state === "cancelled" || entry.state === "declined" || (entry.state === "failed" && entry.error?.retryable));
                   const resumeError = resumeFailed[entry.transferId];
@@ -184,48 +227,83 @@ export function LiveTransfers({ view }: { view: TransfersView }) {
                       setResumeFailed((previous) => ({ ...previous, [entry.transferId]: toAppError(e) }));
                     }
                   });
-                  const isOpen = expanded === entry.transferId;
-                  const KindIcon = FILE_ICONS[inferFileKind(entry.title)];
-                  const flowing = entry.state === "transferring" || entry.state === "verifying";
-                  const from = entry.direction === "sent" ? "This computer" : entry.deviceName;
-                  const to = entry.direction === "sent" ? entry.deviceName : "This computer";
+                  const cancel = <button className="btn sm" disabled={busy} onClick={() => { void run(async () => { await api.transferCancel({ transferId: entry.transferId }); }); }}>Cancel</button>;
+                  const isOpen = expanded === `${entry.transferId}:${rowIndex}`;
+                  const label = transferStateLabel(entry.state, entry.reason).replace(" · ", ", ");
+                  const other = entry.deviceName;
+                  const route = entry.direction === "sent" ? `This computer to ${other}` : `${other} to this computer`;
+                  const counts = `${entry.fileCount.toLocaleString()} ${entry.fileCount === 1 ? "file" : "files"}, ${fmt(entry.totalBytes)}`;
+                  const when = shortDate(entry.finishedAt ?? entry.startedAt);
                   // Index keeps keys unique even if the backend repeats an id.
                   return <li key={`${entry.transferId}:${rowIndex}`} className={`xfer-row state-${entry.state}`}>
                     <div className="xfer-main">
-                      <span className="xfer-icon"><KindIcon size={16} strokeWidth={1.8} aria-hidden="true" /></span>
+                      <StateIcon state={entry.state} />
                       <div className="xfer-text">
-                        <div className="xfer-title">
-                          {canListItems ? <button type="button" className="xfer-name" aria-expanded={isOpen} onClick={() => setExpanded(isOpen ? null : entry.transferId)} title={entry.title}>{entry.title} <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span></button> : <b className="xfer-name" title={entry.title}>{entry.title}</b>}
-                          <TransferStatus state={entry.state} reason={entry.reason} />
-                          {entry.verified && <span className="share-pill ok">Verified</span>}
-                        </div>
-                        <div className="xfer-sub">
-                          <TransferRoute from={from} to={to} active={flowing} />
-                          <span>{entry.fileCount.toLocaleString()} {entry.fileCount === 1 ? "file" : "files"} · {fmt(entry.totalBytes)}</span>
-                          {!active && <span className="muted">{new Date(entry.finishedAt ?? entry.startedAt).toLocaleString()}</span>}
-                        </div>
+                        <b className="xfer-name" title={entry.title}>{entry.title}</b>
+                        <span className="xfer-about">{entry.direction === "sent" ? "To" : "From"} {other}, {counts}</span>
                       </div>
-                      <div className="xfer-actions">
-                        {entry.state === "interrupted" && canResume && <button className="btn sm pri" disabled={busy} onClick={() => { void resume(); }}>Resume</button>}
-                        {(retryable || (entry.direction === "sent" && resumeError && resumeNeedsRetry(resumeError))) && <button className="btn sm" disabled={busy} onClick={() => { void run(async () => { await retryTransfer(entry.transferId, entry.deviceId); go("send"); }); }}>{entry.state === "declined" ? "Send again" : "Retry"}</button>}
-                        {active && <button className="btn sm" disabled={busy} onClick={() => { void run(async () => { await api.transferCancel({ transferId: entry.transferId }); }); }}>Cancel</button>}
-                      </div>
+                      {view === "history" ? <div className="xfer-end"><b>{label}</b><span>{when}</span></div> : <span className="sr">{label}</span>}
+                      {view !== "history" && <div className="xfer-actions">
+                        {entry.state === "interrupted" && canResume && <button className="btn sm" disabled={busy} onClick={() => { void resume(); }}>Resume</button>}
+                        {(retryable || (entry.direction === "sent" && resumeError && resumeNeedsRetry(resumeError))) && <button className="btn sm" disabled={busy} onClick={() => { void run(async () => { await retryTransfer(entry); go("send"); }); }}>{entry.state === "declined" ? "Send Again" : "Try Again"}</button>}
+                        {active && entry.state !== "interrupted" && cancel}
+                      </div>}
+                      <button type="button" className="xfer-chev" aria-expanded={isOpen} aria-label={`Details for ${entry.title}`} onClick={() => setExpanded(isOpen ? null : `${entry.transferId}:${rowIndex}`)}><ChevronDown size={18} aria-hidden="true" /></button>
                     </div>
-                    {active && (progress || entry.state !== "interrupted") && <div className="xfer-progress">
-                      <TransferBar done={progress?.bytesDone} total={progress?.totalBytes || undefined} tone={entry.state === "interrupted" ? "warn" : "acc"} label={`${entry.title} progress`} />
-                      <span className="share-meta">{progress ? <>{fmt(progress.bytesDone)} of {fmt(progress.totalBytes)}{progress.totalBytes ? ` · ${Math.round((progress.bytesDone / progress.totalBytes) * 100)}%` : ""} · {progress.filesDone}/{progress.fileCount} files{entry.state === "transferring" && <> · <b>{transferSpeed(progress)}</b></>}{progress.resumedFromBytes ? ` · Resumed at ${fmt(progress.resumedFromBytes)}` : ""}</> : entry.state === "awaitingApproval" ? "Waiting for approval…" : "Getting ready…"}</span>
-                    </div>}
+                    {view === "history" && (retryable || (entry.direction === "sent" && resumeError && resumeNeedsRetry(resumeError))) && <div className="xfer-actions below"><button className="btn sm" disabled={busy} onClick={() => { void run(async () => { await retryTransfer(entry); go("send"); }); }}>{entry.state === "declined" ? "Send Again" : "Try Again"}</button></div>}
+                    {active && <RowProgress entry={entry} />}
                     {entry.error && <p className={`share-meta ${entry.state === "interrupted" ? "warn" : "err"}`}>{entry.error.code === "E_INTERNAL" ? "Something unexpected went wrong." : entry.error.message}</p>}
                     {resumeError && <p className="share-meta err">{resumeErrorMessage(resumeError)}</p>}
-                    {isOpen && <div className="xfer-items"><TransferItems transferId={entry.transferId} /></div>}
+                    {isOpen && <div className="xfer-detail">
+                      <dl>
+                        <div><dt>Status</dt><dd>{label}{active && <Percent transferId={entry.transferId} />}{entry.verified ? ", verified" : ""}</dd></div>
+                        <div><dt>Route</dt><dd>{route}</dd></div>
+                        {!active && <div><dt>{entry.state === "completed" ? "Finished" : "Ended"}</dt><dd>{new Date(entry.finishedAt ?? entry.startedAt).toLocaleString()}</dd></div>}
+                      </dl>
+                      {canListItems && <TransferItems transferId={entry.transferId} />}
+                      {entry.state === "interrupted" && <div className="xfer-btns">{cancel}</div>}
+                    </div>}
                   </li>;
                 })}
               </ul>
             </section>;
           })}
-        </>
+          {older}
+          {searching && <p className="xfer-empty-line" role="status">Looking through older transfers…</p>}
+          </div>
+          {view === "outgoing" && <div className="xfer-foot"><div className="xfer-btns"><button className="btn pri" onClick={() => go("send")}>Send Something</button></div>{shown.some((entry) => ACTIVE_TRANSFER_STATES.includes(entry.state)) && <KeepAwakeNote />}</div>}
+          {view === "incoming" && <div className="xfer-foot"><KeepAwakeNote /></div>}
+        </div>
       )}
-      {paged && <div className="row mt-2"><button className="btn sm" disabled={cursors.length === 1 || loading} onClick={() => setCursors((value) => value.slice(0, -1))}>Previous</button><span className="small muted">Page {cursors.length}</span><button className="btn sm" disabled={!nextCursor || loading} onClick={() => { if (nextCursor) setCursors((value) => [...value, nextCursor]); }}>Next</button></div>}
     </div>
   );
+}
+
+function RowProgress({ entry }: { entry: TransferSummary }) {
+  const progress = useTransferProgress(entry.transferId);
+  if (!progress && entry.state === "interrupted") return null;
+  return <div className="xfer-progress">
+    <TransferBar done={progress?.bytesDone} total={progress?.totalBytes || undefined} tone={entry.state === "interrupted" ? "warn" : "acc"} label={`${entry.title} progress`} />
+    <span className="share-meta">{!progress ? (entry.state === "awaitingApproval" ? "Waiting for the other computer to accept" : "Getting ready…") : <>{fmt(progress.bytesDone)} of {fmt(progress.totalBytes)}, {progress.filesDone} of {progress.fileCount} files
+      {entry.state === "verifying" ? ", checking every file" : entry.state === "transferring" && speedAndTime(progress) ? `, ${speedAndTime(progress)}` : ""}{progress.resumedFromBytes ? `, resumed at ${fmt(progress.resumedFromBytes)}` : ""}</>}</span>
+  </div>;
+}
+function Percent({ transferId }: { transferId: string }) {
+  const progress = useTransferProgress(transferId);
+  return progress?.totalBytes ? <> at {Math.round((progress.bytesDone / progress.totalBytes) * 100)}%</> : null;
+}
+
+const STATE_ICONS: Record<string, { Icon: typeof Check; tone: string }> = {
+  completed: { Icon: Check, tone: "ok" }, failed: { Icon: X, tone: "err" }, cancelled: { Icon: Square, tone: "mute" }, declined: { Icon: Undo2, tone: "mute" },
+};
+/** A round status mark: green tick, red cross, grey stop or return, blue clock while a transfer is under way. */
+function StateIcon({ state }: { state: TransferSummary["state"] }) {
+  const { Icon, tone } = STATE_ICONS[state] ?? { Icon: Clock, tone: "acc" };
+  return <span className={`xfer-ico ${tone}`} aria-hidden="true"><Icon size={14} strokeWidth={2.6} /></span>;
+}
+function shortDate(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }

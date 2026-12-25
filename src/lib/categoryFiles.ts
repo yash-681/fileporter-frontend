@@ -82,6 +82,9 @@ export function fileDate(value?: string): string {
   return Number.isNaN(date.getTime()) ? "Unavailable" : date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** Thumbnails kept in memory (the backend also keeps them on disk). */
+const THUMBNAIL_MEMORY_ENTRIES = 300;
+
 export function createThumbnailLoader(fetchThumbnail: (id: string) => Promise<string | null>) {
   const cache = new Map<string, Promise<string | null>>();
   const queue: (() => void)[] = [];
@@ -94,7 +97,12 @@ export function createThumbnailLoader(fetchThumbnail: (id: string) => Promise<st
   };
   return (id: string): Promise<string | null> => {
     const existing = cache.get(id);
-    if (existing) return existing;
+    if (existing) {
+      // Moves to the end, so the one that goes first is the one not seen for longest.
+      cache.delete(id);
+      cache.set(id, existing);
+      return existing;
+    }
     const result = new Promise<string | null>((resolve, reject) => {
       queue.push(() => {
         fetchThumbnail(id).then(resolve, reject).finally(() => { running--; run(); });
@@ -103,7 +111,7 @@ export function createThumbnailLoader(fetchThumbnail: (id: string) => Promise<st
     });
     cache.set(id, result);
     result.catch(() => { if (cache.get(id) === result) cache.delete(id); });
-    if (cache.size > 60) {
+    if (cache.size > THUMBNAIL_MEMORY_ENTRIES) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
     }

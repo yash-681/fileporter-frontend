@@ -28,6 +28,7 @@ import { backendSuggestion, dismissalKey, plannedSuggestion, type AssistantSugge
 import { useApp } from "../state/AppContext";
 import { useScope } from "../state/scope";
 import { useKnownScans } from "../backend/knownScans";
+import { ProtectedNotice, ProtectedSkipNote, isAllProtected } from "../components/ProtectedNotice";
 import { PlanCard, PlanStatus, planComplete, usePlanFlow } from "./LivePlan";
 
 const DISMISSED_KEY = "fileporter.dismissedSuggestions";
@@ -115,7 +116,7 @@ export function LiveCategories() {
   useEffect(() => {
     if (error && error !== notifiedError.current && state.page !== "categories" && !suggestionsOpen) {
       notifiedError.current = error;
-      toast(`Suggestions: ${error.message} (${error.code})`);
+      toast(isAllProtected(error) ? "Everything you picked is protected, so nothing was changed." : `Suggestions: ${error.message} (${error.code})`);
     }
   }, [error, state.page, suggestionsOpen, toast]);
 
@@ -406,7 +407,8 @@ export function LiveCategories() {
   );
   return (
     <>
-      {error && <div className="banner err" role="alert">{error.code === "E_INTERNAL" ? `Could not complete the request: ${error.message}` : error.message} ({error.code}) {(error.code === "E_PLAN_STALE" || error.code === "E_NOT_FOUND") && <button className="btn sm" onClick={preview}>Preview again</button>}</div>}
+      {error && isAllProtected(error) && <ProtectedNotice />}
+      {error && !isAllProtected(error) && <div className="banner err" role="alert">{error.code === "E_INTERNAL" ? `Could not complete the request: ${error.message}` : error.message} ({error.code}) {(error.code === "E_PLAN_STALE" || error.code === "E_NOT_FOUND") && <button className="btn sm" onClick={preview}>Preview again</button>}</div>}
       {result && <div className={`banner ${result.status === "completed" ? "ok" : result.status === "failed" ? "err" : "warn"}`} role="status">{result.status}: {result.detail} {result.error && <span>{result.error.message} ({result.error.code})</span>} <button className="btn sm" onClick={() => go("history")}>View history</button>{result.status === "failed" && result.error?.retryable && <button className="btn sm" onClick={() => { void preview(); }}>Preview again</button>}</div>}
       {operationId && <div className="card mb-3"><span className="spin"></span> Organizing… {progress && `${progress.phase}: ${progress.completed}${progress.total !== undefined ? ` of ${progress.total}` : ""}`} <button className="btn sm" onClick={() => { api.operationCancel({ operationId }).catch((e: unknown) => setError(toAppError(e))); }}>Cancel</button></div>}
       <div className="org-simple">
@@ -459,7 +461,7 @@ export function LiveCategories() {
             : <button type="button" className="btn pri" disabled={previewLoading || !plan || !plan.actionCount || busy || !!operationId || (newFolder !== null && !newFolder.trim())} onClick={() => setAskApply(true)}>Apply changes</button>)}
         </div>
         <div className="org-sub">
-          <span>{previewLoading ? "Working out the moves…" : plan ? plan.actionCount ? `${plan.actionCount.toLocaleString()} ${plan.actionCount === 1 ? "file" : "files"} · ${fmt(plan.totalBytes)} will move. You can undo it from History & Undo.` : "Everything here is already organised." : ""}</span>
+          <span role="status">{previewLoading ? "Working out the moves…" : plan ? plan.actionCount ? `${plan.actionCount.toLocaleString()} ${plan.actionCount === 1 ? "file" : "files"} · ${fmt(plan.totalBytes)} will move. You can undo it from History & Undo.` : "Everything here is already organised." : ""}</span>
           <button type="button" className="org-more-btn" aria-expanded={moreOptions} onClick={() => setMoreOptions((value) => !value)}>{moreOptions ? "Fewer options" : "More options"}</button>
         </div>
         {moreOptions && <div className="org-options">
@@ -505,6 +507,7 @@ export function LiveCategories() {
           {includeProjects ? "Code projects are included in this preview." : `${plan.skippedProjects} code ${plan.skippedProjects === 1 ? "project was" : "projects were"} left out so their files stay together.`}
           <button className="btn sm" disabled={busy || !!operationId} onClick={() => { setIncludeProjects(!includeProjects); setPlan(null); }}>{includeProjects ? "Leave projects out" : "Include them"}</button>
         </div>}
+        <ProtectedSkipNote count={plan?.skippedUserProtected} className="banner info" />
         {!!plan?.skippedOnlineOnly && <div className="banner info">{plan.skippedOnlineOnly} online-only {plan.skippedOnlineOnly === 1 ? "file was" : "files were"} left out so they aren’t downloaded.</div>}
         {plan && !completePreview && <div className="banner err">The backend returned an incomplete preview. Applying is disabled.</div>}
         {plan && !scannedFilesLoading && !matchedPreview && <div className="banner err">Some previewed files are missing from the scan results. Refresh the scan before applying.</div>}

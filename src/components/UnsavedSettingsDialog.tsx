@@ -25,8 +25,8 @@ export function UnsavedSettingsDialog() {
       {leaveError && <div className="banner err" role="alert">{leaveError}</div>}
       <div className="unsaved-actions">
         <button type="button" className="btn st-dialog-first" disabled={leaveBusy} onClick={cancel} autoFocus>Cancel</button>
-        <button type="button" className="btn" disabled={leaveBusy || settingsBusy} onClick={() => { void resolveSettingsNavigation("discard"); }}>Discard changes</button>
-        <button type="button" className="btn pri" disabled={leaveBusy || settingsBusy} onClick={() => { void resolveSettingsNavigation("save"); }}>{leaveBusy ? "Saving…" : "Save changes"}</button>
+        <button type="button" className="btn" disabled={leaveBusy || settingsBusy} onClick={() => { void resolveSettingsNavigation("discard"); }}>Discard</button>
+        <button type="button" className="btn pri" disabled={leaveBusy || settingsBusy} onClick={() => { void resolveSettingsNavigation("save"); }}>{leaveBusy ? "Saving…" : "Save Changes"}</button>
       </div>
     </dialog>
   );

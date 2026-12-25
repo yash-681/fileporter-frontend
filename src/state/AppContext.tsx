@@ -39,12 +39,13 @@ export interface SettingsGuard {
   discard: () => void;
 }
 
-type NavigationIntent = { page: PageKey; shortcut?: AppShortcut; filter?: ScanFilter | null; fromHistory?: boolean };
+type NavigationIntent = { page: PageKey; shortcut?: AppShortcut; operationId?: string; filter?: ScanFilter | null; fromHistory?: boolean };
 
 export interface AppState {
   backend: { ping: PingResponse; capabilities: Capabilities } | null;
   backendError: string | null;
-  shortcutRequest: { id: number; action: AppShortcut } | null;
+  /** `operationId` asks for the undo of that operation; without it, of the latest one. */
+  shortcutRequest: { id: number; action: AppShortcut; operationId?: string } | null;
   /** Asks the Suggestions panel to open on a specific view (e.g. Storage savings from Overview). */
   suggestionsRequest: { id: number; view: "savings" } | null;
   /** What each file workspace works with; null until the user picks (see src/state/scope.ts). */
@@ -191,7 +192,7 @@ interface AppContextValue {
   dismissToast: (id: number) => void;
   live: string;
   announce: (text: string) => void;
-  requestShortcut: (action: AppShortcut) => void;
+  requestShortcut: (action: AppShortcut, operationId?: string) => void;
   consumeShortcut: (id: number) => void;
   setSettingsGuard: (guard: SettingsGuard | null) => void;
   pendingNavigation: boolean;
@@ -240,7 +241,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       s.navTick++;
       if (shortcut && id !== undefined) {
         delete s.states[intent.page];
-        s.shortcutRequest = { id, action: shortcut };
+        s.shortcutRequest = { id, action: shortcut, operationId: intent.operationId };
       }
     });
   }, [update]);
@@ -282,8 +283,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, [commitNavigation, requestNavigation]);
-  const requestShortcut = useCallback((action: AppShortcut) => {
-    requestNavigation({ page: action === "undoLatest" ? "history" : "scan", shortcut: action });
+  const requestShortcut = useCallback((action: AppShortcut, operationId?: string) => {
+    const here = stateRef.current;
+    requestNavigation({ page: action === "undoLatest" ? "history" : "scan", shortcut: action, operationId,
+      // Searching must not leave the view it was asked from.
+      filter: action === "searchFiles" && here.page === "scan" ? here.scanFilter : undefined });
   }, [requestNavigation]);
 
   const setSettingsGuard = useCallback((guard: SettingsGuard | null) => {

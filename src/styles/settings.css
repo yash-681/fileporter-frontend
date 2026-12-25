@@ -174,3 +174,15 @@
 .unsaved-dialog.st-dialog .btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .unsaved-dialog.st-dialog[open]{animation:st-rise .16s ease-out}
 @media (prefers-reduced-motion:reduce){.unsaved-dialog.st-dialog[open]{animation:none}}
+
+/* Protected files and folders */
+.settings-page .st-note-muted{margin:0;padding:10px 14px 0;color:var(--ink3);font-size:12.5px}
+.settings-page .st-wrap{min-width:0;overflow-wrap:anywhere}
+.settings-page .st-drop{border-radius:10px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .12s ease,background-color .12s ease}
+.settings-page .st-drop.over{outline-color:var(--focus);background:var(--row-hover)}
+.settings-page .st-protect-add{align-items:center;flex-wrap:wrap;margin-top:10px}
+.settings-page .st-protect-add .st-input{flex:1 1 260px}
+.settings-page .st-error{margin:8px 0 0;color:var(--err);font-size:12.5px}
+.settings-page .quiet{color:var(--ink3)}
+.settings-page .st-protect-pick{align-items:center;flex-wrap:wrap;margin-top:10px}
+.settings-page .st-protect-builtin{padding-bottom:0}

@@ -1,10 +1,12 @@
 import type { FileItem, PathMode, Platform } from "../types";
 
+/** Decimal units. GB always has one decimal, MB only below 10. */
 export function fmt(b: number): string {
   if (b < 1e3) return b + " B";
-  if (b < 1e6) return (b / 1e3).toFixed(0) + " KB";
-  if (b < 1e9) return (b / 1e6).toFixed(1) + " MB";
-  return (b / 1e9).toFixed(2) + " GB";
+  if (b < 999_500) return (b / 1e3).toFixed(0) + " KB";
+  if (b < 999_500_000) return (b / 1e6).toFixed(b < 9_950_000 ? 1 : 0) + " MB";
+  if (b < 999_950_000_000) return (b / 1e9).toFixed(1) + " GB";
+  return (b / 1e12).toFixed(1) + " TB";
 }
 
 export function formatPath(plat: Platform, mode: PathMode, dir: string[], name: string): string {

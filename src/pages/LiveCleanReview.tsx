@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, X, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronLeft, XCircle } from "lucide-react";
 import { StateSwitch } from "../components/ui";
+import { CleanRun } from "../components/clean/CleanRun";
 import { CleanupDialog } from "../components/clean/CleanupDialog";
-import { CategoryRow, DetailsPanel, SelectionBar } from "../components/clean/ReviewParts";
-import { bytesOf, plural, size, type CleanCategoryId, type CleanItem } from "../components/clean/model";
+import { CategoryRow, SelectionBar, type ItemDetailTools } from "../components/clean/ReviewParts";
+import { useHasCleanJob } from "../components/clean/cleanJob";
+import { ScanProgress } from "../components/clean/Landing";
+import { bytesOf, plural, size, type CleanCategoryId, type CleanGroup, type CleanItem } from "../components/clean/model";
 import { takeRequestedCategory } from "../components/clean/nav";
 import { useClean } from "../components/clean/useClean";
+import { RecentJunkNotice } from "../components/junk/RecentNotice";
 import { useRemoveShortcut } from "../lib/removeShortcut";
 import { useApp } from "../state/AppContext";
+import { cx } from "../lib/cx";
 import type { PageDef } from "../types";
 import "../styles/clean.css";
 
@@ -18,12 +23,12 @@ export function LiveCleanReview() {
   const { data, selection, setSelection } = view;
   const [open, setOpen] = useState<ReadonlySet<CleanCategoryId>>(() => new Set());
   const [focusCategory] = useState(takeRequestedCategory);
-  const [details, setDetails] = useState<CleanItem | null>(null);
+  const [tab, setTab] = useState<CleanGroup | "all">("all");
   const [confirming, setConfirming] = useState<CleanItem[] | null>(null);
+  const hasJob = useHasCleanJob();
   const focusTarget = useRef<HTMLElement | null>(null);
 
   const items = useMemo(() => data.categories.flatMap((category) => category.items), [data]);
-  const byKey = useMemo(() => new Map(items.map((item) => [item.key, item])), [items]);
   const chosen = items.filter((item) => selection.has(item.key));
   const selectedBytes = bytesOf(chosen);
   const back = () => go("overview");
@@ -34,52 +39,54 @@ export function LiveCleanReview() {
     setOpen((current) => new Set([...current, focusCategory]));
     requestAnimationFrame(() => {
       focusTarget.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      focusTarget.current?.querySelector<HTMLElement>(".review-cat-main")?.focus({ preventScroll: true });
+      focusTarget.current?.querySelector<HTMLElement>(".review-cat-main, input[type=search]")?.focus({ preventScroll: true });
     });
   }, [focusCategory, data.categories.length > 0]);
 
-  // Esc closes the details panel first, then returns to Clean. Open dialogs handle their own Esc.
+  // Esc leaves the open category first, then returns to Clean. Open dialogs handle their own Esc.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || confirming || modal) return;
+      if (event.key !== "Escape" || event.defaultPrevented || confirming || hasJob || modal) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.closest("dialog")) return;
-      if (details) { setDetails(null); return; }
+      if (open.size) { setOpen(new Set()); return; }
       back();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   });
 
-  // Close the panel when its item goes away (cleaned up, Not now, rescan).
-  useEffect(() => { if (details && !byKey.has(details.key)) setDetails(null); }, [byKey, details]);
-
   const select = (keys: string[], on: boolean) => {
     const next = new Set(selection);
     keys.forEach((key) => (on ? next.add(key) : next.delete(key)));
     setSelection(next);
   };
-  const toggle = (id: CleanCategoryId) => setOpen((current) => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+  // One category fills the column at a time; opening another replaces it.
+  const toggle = (id: CleanCategoryId) => setOpen((current) => (current.has(id) ? new Set() : new Set([id])));
 
-  const openCleanup = () => { if (!chosen.length) return; setDetails(null); setConfirming(chosen); };
-  // ⌘ + Delete / Ctrl + Delete only opens the confirmation for the current selection; it never removes anything itself.
-  useRemoveShortcut(openCleanup, state.page === "review" && view.phase === "ready" && !confirming);
 
   const total = data.totalBytes;
   const ready = view.phase === "ready";
-  const sub = ready && data.itemCount
-    ? `${size(selectedBytes)} selected of ${size(total)} found.`
-    : ready ? "Review what FilePorter found." : view.phase === "scanning" ? "Scanning your computer. Results appear here when it finishes." : "Review what FilePorter found.";
+  const openId = [...open][0];
+  const openCategory = openId ? data.categories.find((category) => category.id === openId) : undefined;
+  // Inside a category only its own ticked items are cleaned; the list cleans everything ticked.
+  const going = openCategory ? openCategory.items.filter((item) => selection.has(item.key)) : chosen;
+  const openCleanup = () => { if (going.length) setConfirming(going); };
+  // ⌘ + Delete / Ctrl + Delete only opens the confirmation for the current selection; it never removes anything itself.
+  useRemoveShortcut(openCleanup, state.page === "review" && ready && !confirming && !hasJob);
+  const shownCategories = data.categories.filter((category) => tab === "all" || category.group === tab);
+  const sub = openCategory ? openCategory.description : ready && data.itemCount
+    ? `${size(selectedBytes)} selected of ${size(total)} found`
+    : "Review what FilePorter found";
+  const heading = openCategory ? openCategory.name : view.phase === "scanning" ? "Scanning" : "Ready to clean";
+  const itemTools: ItemDetailTools = { onReveal: view.reveal ? (item) => view.reveal?.(item) : null, managerLabel: view.managerLabel, thumbnail: view.thumbnail };
   const dev = view.sample && state.mode === "development";
 
   let body;
-  if (view.phase === "loading" || view.phase === "scanning") {
-    body = <div className="review-cats" aria-busy="true" role="status" aria-label={view.phase === "scanning" ? view.scan?.detail ?? "Scanning" : "Loading your results"}>
-      {view.phase === "scanning" && view.scan && <p className="review-state"><span className="spin" aria-hidden="true" /> {view.scan.title} {view.scan.detail}</p>}
+  if (view.phase === "scanning" && view.scan) {
+    body = <div className="review-scan"><ScanProgress scan={view.scan} /></div>;
+  } else if (view.phase === "loading") {
+    body = <div className="review-cats" aria-busy="true" role="status" aria-label="Loading your results">
       {Array.from({ length: 5 }, (_, index) => <div key={index} className="review-cat review-skeleton">
         <span className="review-skel" style={{ width: 18, height: 18 }} /><span className="review-skel" style={{ width: 20, height: 20 }} />
         <span className="review-skel-text"><span className="review-skel" style={{ width: 140 + ((index * 37) % 120) }} /><span className="review-skel" style={{ width: 260 + ((index * 53) % 140) }} /></span>
@@ -90,43 +97,46 @@ export function LiveCleanReview() {
     body = <div className="review-note err review-error" role="alert"><XCircle size={18} aria-hidden="true" />
       <span><b>{view.error.title}</b>{view.error.message}</span>
       <button type="button" className="btn" onClick={view.error.retry}>{view.error.retryLabel}</button></div>;
-  } else if (view.phase === "never" && view.never) {
-    body = <div className="review-empty"><b>{view.never.title}</b><span>{view.never.sub}</span>
-      <button type="button" className="btn pri" disabled={view.never.busy} onClick={view.never.start}>{view.never.action}</button></div>;
+  } else if (view.phase === "never") {
+    body = <div className="review-empty"><b>Nothing scanned yet</b><span>Choose what to scan first. Nothing is removed until you say so.</span>
+      <button type="button" className="btn pri" onClick={back}>Go to Clean</button></div>;
   } else if (!data.categories.length) {
     body = <div className="review-empty"><CheckCircle2 size={34} strokeWidth={1.5} aria-hidden="true" /><b>You’re all clear</b>
       <span>No copies, leftovers or large files were found{view.sample ? "" : " in the folders FilePorter can see"}.</span>
-      {view.rescan && <button type="button" className="btn" onClick={view.rescan}>Scan again</button>}</div>;
+      {view.rescan && <button type="button" className="btn" onClick={view.rescan}>Scan Again</button>}</div>;
   } else {
     body = <div className="review-cats">
-      {data.categories.map((category) => <CategoryRow key={category.id} category={category} selection={selection} open={open.has(category.id)}
-        onToggle={() => toggle(category.id)} onSelect={select} onDetails={setDetails} onDismiss={view.dismiss}
+      {(openCategory ? [openCategory] : shownCategories).map((category) => <CategoryRow key={category.id} category={category} selection={selection} open={open.has(category.id)}
+        onToggle={() => toggle(category.id)} onSelect={select} onDismiss={view.dismiss} tools={itemTools}
         focusRef={category.id === focusCategory ? (element) => { focusTarget.current = element; } : undefined} />)}
+      {!openCategory && shownCategories.length === 0 && <p className="review-more-note">You’re all clear here.</p>}
     </div>;
   }
 
-  return <div className="review-page">
+  const tabs: [CleanGroup | "all", string][] = [["all", "All"], ["duplicates", "Duplicates"], ["unnecessary", "Unnecessary"], ["large", "Large and old"]];
+  const showTabs = ready && data.categories.length > 0 && !openCategory;
+  return <div className={cx("review-page", openCategory && "in-cat", (confirming || hasJob) && "is-confirming")}>
     <header className="review-head">
-      <div>
-        <h1>Ready to clean</h1>
-        <p aria-live="polite">{sub}{view.refreshing && <span className="review-updating"> Updating…</span>}</p>
-      </div>
-      <span className="review-grow" />
-      {dev && <StateSwitch page="review" options={[["loading", "Loading"], ["empty", "Nothing found"], ["error", "Error"]]} />}
-      <button type="button" className="review-close" onClick={back} aria-label="Close and go back to Clean" title="Back to Clean (Esc)"><X size={18} aria-hidden="true" /></button>
+      <button type="button" className="review-back" onClick={openCategory ? () => setOpen(new Set()) : back} aria-label={openCategory ? "Back to Ready to clean" : "Close and go back to Clean"} title="Back (Esc)">
+        <ChevronLeft size={20} aria-hidden="true" /><span>{openCategory ? "Ready to clean" : "Back"}</span></button>
+      <h1 className={heading.length > 24 ? "t44" : heading.length > 15 ? "t50" : undefined}>{heading}</h1>
+      {view.phase !== "scanning" && <p aria-live="polite">{sub}{view.refreshing && <span className="review-updating">. Updating…</span>}</p>}
+      {dev && !openCategory && <StateSwitch page="review" options={[["loading", "Loading"], ["empty", "Nothing found"], ["error", "Error"]]} />}
     </header>
-    {view.runNote && <div className="review-note warn"><AlertTriangle size={15} aria-hidden="true" /><span>{view.runNote}</span></div>}
-    {ready && data.duplicatesUnchecked.length > 0 && <div className="review-note"><span>{data.duplicatesUnchecked.join(", ")} {data.duplicatesUnchecked.length === 1 ? "hasn’t" : "haven’t"} been checked for identical copies yet.</span>
-      {view.rescan && <button type="button" className="btn sm" onClick={view.rescan}>Scan again</button>}</div>}
+    {showTabs && <div className="review-tabs" role="group" aria-label="Show">
+      {tabs.map(([id, label]) => <button key={id} type="button" className={cx(tab === id && "on")} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+    </div>}
+    {!openCategory && <>
+      {!view.sample && <RecentJunkNotice refreshKey={data} />}
+      {view.runNote && <p className="review-note warn">{view.runNote}</p>}
+      {ready && data.duplicatesUnchecked.length > 0 && <p className="review-note">{data.duplicatesUnchecked.join(", ")} {data.duplicatesUnchecked.length === 1 ? "hasn’t" : "haven’t"} been checked for identical copies yet.
+        {view.rescan && <> <button type="button" className="clean-link" onClick={view.rescan}>Scan Again</button></>}</p>}
+    </>}
     {body}
-    {ready && data.categories.length > 0 && <p className="review-hint"><span className="review-dot proof" aria-hidden="true" /> A filled dot means FilePorter found proof, such as an identical copy. A hollow dot is only a hint, so you decide. Nothing changes until you confirm.</p>}
-    {ready && chosen.length > 0 && !confirming && <SelectionBar count={chosen.length} bytes={selectedBytes} onClear={() => setSelection(new Set())} onClean={openCleanup} beside={!!details} />}
-    {details && <DetailsPanel item={details} selected={selection.has(details.key)} onClose={() => setDetails(null)} onSelect={(on) => select([details.key], on)}
-      onReveal={view.reveal && details.target.type === "file" ? () => view.reveal?.(details) : null}
-      onDismiss={view.dismiss && details.suggestionId ? () => { view.dismiss?.(details); setDetails(null); } : null}
-      managerLabel={view.managerLabel} thumbnail={view.thumbnail} />}
-    {confirming && <CleanupDialog items={confirming} trashLabel={view.trashLabel} onClose={() => setConfirming(null)}
-      onCleaned={({ status, keys }) => { if (status === "completed") view.removed(keys); }} />}
+    {ready && data.categories.length > 0 && !confirming && !hasJob && <SelectionBar count={going.length} bytes={bytesOf(going)} onClear={openCategory ? null : () => setSelection(new Set())} onClean={openCleanup}
+      note={openCategory ? `Cleans only ${openCategory.name.charAt(0).toLowerCase()}${openCategory.name.slice(1)}.` : undefined} />}
+    {hasJob ? <CleanRun trashLabel={view.trashLabel} /> : confirming && <CleanupDialog items={confirming} trashLabel={view.trashLabel} backLabel={openCategory ? openCategory.name : "Ready to clean"}
+      onClose={() => setConfirming(null)} onSample={view.removed} />}
     {ready && chosen.length === 0 && data.categories.length > 0 && <p className="sr" aria-live="polite">{plural(0, "item")} selected</p>}
   </div>;
 }
@@ -142,9 +152,10 @@ export const reviewPage: PageDef = {
       "Select a whole category or single files; expand a category to see each file and why it is listed",
       "Details panel with preview, Show in Finder / File Explorer and Not now",
       "Clean up: Trash, a review folder or a zip, previewed by the backend before anything changes",
+      "System junk, leftovers from removed apps and system-wide junk, measured by the backend and previewed before anything changes",
     ],
     flow: ["Review results", "Choose items", "Clean up", "Preview", "Confirm", "Undo in History"],
-    cmds: ["suggestions_list", "regenerable_folders_list", "cleanup_preview", "regenerable_folders_preview", "operation_apply", "suggestions_dismiss"],
+    cmds: ["junk_scan", "junk_orphans_scan", "junk_system_scan", "junk_preview", "junk_apply", "junk_undo", "junk_system_clean", "suggestions_list", "regenerable_folders_list", "cleanup_preview", "regenerable_folders_preview", "operation_apply", "suggestions_dismiss"],
     states: ["Loading", "Results", "Nothing found", "Error"],
   },
   Body: LiveCleanReview,

@@ -28,7 +28,25 @@
       suggestedKeepId: files[0].id, recoverableBytes: size * (n - 1), fileCount: n, context, confidence,
       reason: `“${files[1].name}” is a copy of “${files[0].name}”`, preselect: confidence === "safe", kept: !!kept };
   });
+  // Default junk_history / junk_optimize / junk_cancel responses, shaped like bindings JunkHistory / JunkOptimizeResult / JunkCancelResult.
+  const OPTIMIZE = { ranAt: "2026-12-22T10:30:00Z", steps: [
+    { id: "resolve-interrupted", label: "Check for interrupted cleanups", status: "nothingToDo", detail: "No cleanup was left half done." },
+    { id: "release-expired", label: "Free space from expired undo copies", status: "done", detail: "Removed 12 items for good, freeing 300 MB." },
+    { id: "remeasure", label: "Measure junk again", status: "done", detail: "Measured 4 locations again; 2.1 GB rebuildable junk found. Nothing was removed." }],
+    releasedItems: 12, freedBytes: 314572800, waitingItems: 3, waitingBytes: 52428800, nextReleaseAt: "2026-12-25T08:00:00Z", remeasuredLocations: 4, reclaimableBytes: 2254857830 };
+  const op = (o) => ({ skipped: 0, failed: 0, setAsideBytes: 0, trashedBytes: 0, removedBytes: 0, undoableItems: 0, restoredItems: 0, expiredItems: 0, toolItems: 0, canUndo: false, locations: [], ...o });
+  const JUNK_DEFAULTS = {
+    junk_history: { total: 3, lastOptimize: OPTIMIZE, operations: [
+      op({ opId: "op_01", kind: "cleanup", startedAt: "2026-12-22T09:00:00Z", finishedAt: "2026-12-22T09:01:00Z", status: "done", items: 63, skipped: 2, setAsideBytes: 805306368, undoableItems: 63, undoUntil: "2026-12-29T09:01:00Z", canUndo: true, locations: [{ id: "user-caches", label: "User application caches", items: 63, bytes: 805306368 }] }),
+      op({ opId: "op_02", kind: "leftovers", startedAt: "2026-12-21T18:00:00Z", finishedAt: "2026-12-21T18:00:30Z", status: "partlyUndone", items: 3, trashedBytes: 265000000, undoableItems: 2, restoredItems: 1, canUndo: true, locations: [{ id: "orphan:com.googlecode.iterm2", label: "com.googlecode.iterm2", items: 3, bytes: 265000000 }] }),
+      op({ opId: "op_03", kind: "system", startedAt: "2026-12-20T12:00:00Z", finishedAt: "2026-12-20T12:00:20Z", status: "done", items: 6, skipped: 1, removedBytes: 4600000, locations: [{ id: "sys-rotated-logs", label: "Rotated system logs", items: 6, bytes: 4600000 }] })] },
+    junk_optimize: OPTIMIZE,
+    junk_cancel: { stoppedJobs: 0 },
+    junk_release: { purged: 12, purgedBytes: 104857600, failed: 0, quarantinedBytes: 0 },
+  };
   window.__DUP_CALLS__ = [];
+  // Advertise the newer junk commands wherever the default ping already lists the junk ones.
+  if (Array.isArray(F.app_ping?.commands) && F.app_ping.commands.includes("junk_scan")) F.app_ping.commands = [...new Set([...F.app_ping.commands, "junk_history", "junk_optimize", "junk_cancel", "junk_release", "protected_paths_pick"])];
   const inner = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
     if (cmd.startsWith("duplicates") || cmd.startsWith("folder_dup") || cmd.startsWith("regenerable")) window.__DUP_CALLS__.push([cmd, args?.req]);
@@ -50,6 +68,46 @@
       return { planId: "plan-dup-" + Date.now(), kind: "duplicates", title: `${args.req.action === "trash" ? "Move" : "Move"} ${files.length} duplicates ${args.req.action === "trash" ? "to Trash" : "to a review folder"}`,
         actions: files.map((f, i) => ({ actionId: "a" + i, action: args.req.action === "trash" ? "trash" : "move", fileId: f.id, name: f.name, from: f.path, ...(args.req.action === "trash" ? {} : { to: "/Users/alex/Downloads/FilePorter Duplicates/" + f.name }), sizeBytes: f.sizeBytes })),
         actionCount: files.length, conflictCount: 0, totalBytes: files.reduce((t, f) => t + f.sizeBytes, 0), needsReplaceConfirmation: false, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 1800000).toISOString() };
+    }
+    // Protected paths and the junk reminder: stateful, with the backend's own validation messages (protect.rs).
+    if (cmd.startsWith("protected_paths_")) {
+      const store = (window.__PROTECTED__ ??= { limit: 500, items: [
+        { path: "/Users/sam/Projects/thesis", addedAt: "2026-12-22T09:00:00Z", exists: true, isFolder: true },
+        { path: "/Users/sam/Documents/contract.pdf", addedAt: "2026-12-22T09:05:00Z", exists: false, isFolder: false }] });
+      const bad = (message) => { throw { code: "E_INVALID_INPUT", message, retryable: false, details: { field: "path" } }; };
+      if (cmd === "protected_paths_add") {
+        const path = args.req.path;
+        if (!path.startsWith("/") || path.split("/").includes("..")) bad("Choose a file or folder by its full path.");
+        if (path === "/" || path === "/Volumes/Backup") bad("That is a whole drive. Protect a folder on it instead.");
+        if (path === "/Users/sam") bad("That would protect your whole home folder and block every cleanup. Choose a folder inside it.");
+        if (path.includes("/missing")) bad("That file or folder doesn't exist.");
+        if (!store.items.some((item) => item.path === path)) {
+          if (store.items.length >= store.limit) bad("The protected list is full. Remove something first.");
+          store.items.push({ path, addedAt: "2026-12-22T10:00:00Z", exists: true, isFolder: !/\.[a-z0-9]+$/i.test(path) });
+        }
+      }
+      if (cmd === "protected_paths_remove") store.items = store.items.filter((item) => item.path !== args.req.path);
+      return structuredClone(store);
+    }
+    // Junk history / optimize / cancel and the native picker (contract: docs/contracts/commands.md). Tests can patch any of these
+    // through `overrides` (a fixture with an E_* `code` is thrown as an AppError) or set window.__PICK_CLOSED__ = true for "picker closed".
+    if (cmd === "junk_history" || cmd === "junk_optimize" || cmd === "junk_cancel" || cmd === "junk_release") {
+      const value = F[cmd] ?? JUNK_DEFAULTS[cmd];
+      if (typeof value?.code === "string" && value.code.startsWith("E_")) throw { message: "Something went wrong.", retryable: false, ...value };
+      return structuredClone(value);
+    }
+    if (cmd === "protected_paths_pick") {
+      const store = (window.__PROTECTED__ ??= { limit: 500, items: [] });
+      const custom = F.protected_paths_pick;
+      if (typeof custom?.code === "string") throw { message: "Choose a file or folder.", retryable: false, ...custom };
+      const picked = window.__PICK_CLOSED__ ? [] : (custom?.added ?? (args.req?.kind === "files" ? ["/Users/sam/Documents/taxes-2026.pdf"] : ["/Users/sam/Projects/thesis-notes"])).filter((p) => !store.items.some((i) => i.path === p));
+      for (const path of picked) store.items.push({ path, addedAt: "2026-12-22T10:00:00Z", exists: true, isFolder: !/\.[a-z0-9]+$/i.test(path) });
+      return { added: picked, list: structuredClone(store) };
+    }
+    if (cmd === "junk_index_status" || cmd === "junk_nudge_set") {
+      const status = (window.__JUNK_STATUS__ ??= { entries: 22, staleCount: 0, ttlDays: 7, safeReclaimableBytes: 0, nudgeEnabled: false, nudgeSuggested: false, ...(F.junk_index_status ?? {}) });
+      if (cmd === "junk_nudge_set") status.nudgeEnabled = !!args.req.enabled;
+      return structuredClone(status);
     }
     return inner(cmd, args);
   };

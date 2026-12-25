@@ -46,6 +46,9 @@ export function HeroCanvas({ scene, mode = "static", startedAt, progress = 0, di
   const live = useRef({ progress, direction, onSequenceEnd, onCaption });
   live.current = { progress, direction, onSequenceEnd, onCaption };
   const drawRef = useRef<() => void>(() => {});
+  // The night-sky layout hides this canvas behind the 3D brain but still relies on its timing and captions,
+  // so when it takes up no space only the drawing is skipped.
+  const shown = useRef(true);
   const { w, h } = SCENE_SIZE[scene];
 
   // One render loop per mounted canvas; restarted when the scene, mode or timing changes.
@@ -59,8 +62,8 @@ export function HeroCanvas({ scene, mode = "static", startedAt, progress = 0, di
     const finish = () => { if (end !== null && !ended) { ended = true; live.current.onSequenceEnd?.(); } };
     const frame = (time: number) => {
       const t = still() ? finalTime(scene, mode) : ((time - t0) / 1000) * rate;
-      ctx.setTransform(cv.width / w, 0, 0, cv.height / h, 0, 0);
-      drawHeroScene(ctx, scene, { mode, t, now: still() ? (scene === "transfer" ? 5 : 12) : time / 1000, progress: live.current.progress, direction: live.current.direction }, acc);
+      if (shown.current) ctx.setTransform(cv.width / w, 0, 0, cv.height / h, 0, 0);
+      if (shown.current) drawHeroScene(ctx, scene, { mode, t, now: still() ? (scene === "transfer" ? 5 : 12) : time / 1000, progress: live.current.progress, direction: live.current.direction }, acc);
       if (mode === "load" && scene !== "transfer") { const next = heroCaption(scene, t); if (next !== caption) { caption = next; live.current.onCaption?.(next); } }
       if (end !== null && t >= end) finish();
     };
@@ -95,6 +98,8 @@ export function HeroCanvas({ scene, mode = "static", startedAt, progress = 0, di
     const cv = ref.current;
     if (!cv) return;
     const size = () => {
+      shown.current = cv.clientWidth > 0;
+      if (!shown.current) return;
       const d = Math.min(2, window.devicePixelRatio || 1), cw = Math.max(1, Math.round((cv.clientWidth || w) * d)), ch = Math.max(1, Math.round((cv.clientHeight || h) * d));
       if (cv.width === cw && cv.height === ch) return;
       cv.width = cw; cv.height = ch;

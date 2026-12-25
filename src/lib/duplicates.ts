@@ -34,6 +34,16 @@ export function removesEveryCopy(group: DuplicateGroup, selected: Record<string,
   return group.files.filter((file) => selected[file.id]).length >= group.fileCount;
 }
 
+/**
+ * The ticks after the same groups were loaded again: what the person chose stays. A group they keep whole, and one where
+ * their choice would now remove every copy, starts over with the suggestion.
+ */
+export function carrySelection(groups: DuplicateGroup[], previous: Record<string, boolean>): Record<string, boolean> {
+  const out = initialSelection(groups, previous);
+  for (const group of groups) if (group.kept || removesEveryCopy(group, out)) Object.assign(out, initialSelection([group], {}));
+  return out;
+}
+
 export interface HiddenNotice {
   key: "contexts" | "small" | "kept";
   text: string;

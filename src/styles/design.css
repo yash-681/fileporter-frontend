@@ -1,0 +1,173 @@
+/* FilePorter night-sky design. Layout, colour and type come from spec/tokens.css (imported before this file).
+   Pages keep their own logic; this layer only changes how they look. */
+html,body{background:var(--sky);color:var(--ink);font-family:var(--font);font-size:17px;-webkit-font-smoothing:antialiased;cursor:default;-webkit-user-select:none;user-select:none}
+input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text;cursor:text}
+button,a,select,label,summary,[role=button]{cursor:default}
+/* No backdrop blur: over the moving brain it is redone on every frame and cost a third of the frame rate. */
+:root{--glass-bar:rgba(34,39,54,.82);--glass-panel:rgba(32,36,48,.97);--bg:var(--sky);--win:transparent;--ink2:var(--ink-dim);--ink3:var(--ink-dim);--acc:var(--accent);--onacc:var(--on-accent);--focus:#7fbaff;--line:rgba(255,255,255,.17);--row-line:rgba(255,255,255,.17);--row-hover:transparent;--surf:var(--control-quiet);--surf2:var(--control);--surf3:var(--control-on);--sunken:var(--field);--track:rgba(255,255,255,.17);--rowh:64px}
+
+.fp-sky{position:relative;height:100%;overflow:hidden;background:var(--sky)}
+.fp-brain{position:absolute;inset:0;z-index:0}
+.fp-veil{position:absolute;inset:0;z-index:1;background:var(--veil);pointer-events:none}
+.fp-sky .stage{position:absolute;inset:0;padding:0;z-index:2;pointer-events:none}
+.fp-sky .window{background:transparent;box-shadow:none;border-radius:0;overflow:visible;pointer-events:none}
+.fp-sky .chrome-slot{display:none}
+/* the empty sky lets clicks through to the brain; anything shown on top must take them back */
+.fp-sky .window :is(dialog,.scrim.on,.modal,.toast){pointer-events:auto}
+.fp-sky .body{position:absolute;inset:0;display:block;pointer-events:none}
+.fp-sky main{position:absolute;left:var(--col-left);width:var(--col-w);top:calc(var(--bar-h) + var(--col-top));bottom:var(--col-bottom);display:flex;flex-direction:column;pointer-events:auto}
+.fp-sky .content{flex:1;min-height:0;overflow:hidden auto;padding:0;display:flex;flex-direction:column;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.fp-sky .content>*{flex:none}
+.fp-sky .page-transition{animation:fp-in .42s cubic-bezier(.2,.8,.2,1)}
+@keyframes fp-in{from{opacity:0;transform:translateX(44px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.fp-sky .page-transition{animation:none}}
+.fp-sky ::-webkit-scrollbar{width:0;height:0}
+
+/* top bar */
+.fp-sky .topnav{position:absolute;z-index:5;left:0;right:0;top:0;height:var(--bar-h);padding:0 20px;background:none;pointer-events:auto;-webkit-app-region:drag}
+.fp-sky .topnav button,.fp-sky .topnav-pill{-webkit-app-region:no-drag}
+.fp-sky.plat-mac .topnav{padding-left:20px}
+.fp-sky .topnav-brand{gap:10px;font-size:15px;padding-left:0}
+.fp-sky .topnav-brand .logo{display:none}
+.fp-sky.plat-mac.desktop .topnav-brand{padding-left:72px}
+.fp-sky .topnav-brand b{font-weight:600;font-size:15px}
+.fp-sky .topnav-tabs{height:auto;gap:2px;padding:4px;border-radius:20px;background:var(--glass-bar);box-shadow:var(--glass-edge)}
+.fp-sky .topnav-tab{height:32px;padding:0 14px;border-radius:16px;font-size:var(--t-bar);font-weight:500;color:var(--ink-tab);position:relative;z-index:1;gap:7px}
+.fp-sky .topnav-tab:hover{color:var(--ink-tab)}
+.fp-sky .topnav-tab.on{color:var(--ink);font-weight:500}
+.fp-sky .topnav-ind{inset:auto;left:0;top:4px;bottom:auto;height:32px;width:100px;border-radius:16px;background:var(--control-on);z-index:0;transition:none}
+.fp-sky .topnav-ind.ready{transition:transform .3s cubic-bezier(.3,.9,.3,1)}
+.fp-sky .topnav-badge{height:18px;min-width:18px;border-radius:9px;background:var(--accent);color:#fff;font-size:11px;line-height:18px;padding:0 5px}
+.fp-sky .topnav-end{gap:10px}
+.fp-sky .topnav-pill{height:40px;display:inline-flex;align-items:center;padding:0 16px;border-radius:20px;background:var(--glass-bar);box-shadow:var(--glass-edge);font-size:var(--t-bar);color:var(--ink-tab)}
+.fp-sky .topnav-icon{width:40px;height:40px;border-radius:20px;background:var(--glass-bar);box-shadow:var(--glass-edge);color:var(--ink-tab)}
+.fp-sky .topnav-icon:hover{background:var(--glass-bar);filter:brightness(1.25)}
+.fp-sky .topnav-icon.on{background:var(--control-on)}
+.fp-sky :focus-visible{outline:2px solid var(--link);outline-offset:2px}
+/* the page column takes focus on every tab change so readers start there; it is not a control */
+.fp-sky .content:focus-visible{outline:none}
+/* the prototype notes panel has no place in this layout */
+.fp-sky .spec{display:none}
+/* fields sit flush with the column edge, which clips anything outside them: draw their ring inside */
+.fp-sky .content :is(.scn-search input,input[type=search],input[type=text],.fld,textarea):focus{border-color:var(--link);box-shadow:none;outline:1px solid var(--link);outline-offset:-2px}
+.fp-sky button:active:not(:disabled){filter:brightness(.78)}
+@media (prefers-reduced-transparency:reduce){.fp-sky .topnav-tabs,.fp-sky .topnav-pill,.fp-sky .topnav-icon{background:var(--glass-solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
+
+/* buttons */
+.fp-sky .btn{height:var(--button-h);padding:0 24px;border-radius:25px;border:0;background:var(--control);color:var(--ink);font-size:var(--t-button);font-weight:600;gap:8px}
+.fp-sky .btn:hover{background:var(--control)}
+.fp-sky .btn.pri{background:var(--accent);color:var(--on-accent)}
+.fp-sky .btn.pri:hover{background:var(--accent);filter:none}
+.fp-sky .btn.dan{background:var(--danger);color:#fff}
+.fp-sky .btn:disabled{opacity:1;color:rgba(255,255,255,.4);background:var(--control-quiet);cursor:default}
+.fp-sky .btn.pri:disabled{background:var(--control-quiet)}
+.fp-sky .btn.sm{height:32px;padding:0 14px;font-size:var(--t-small);border-radius:16px;font-weight:500}
+.fp-sky .btn.ghost{background:none;color:var(--link);text-decoration:none;height:auto;padding:0;font-weight:600}
+.fp-sky .clean-link,.fp-sky .clean-link-acc{color:var(--link);font-weight:600;background:none;border:0;padding:0;font-size:inherit;text-decoration:none}
+
+/* Clean: home, first, choose, scan */
+.fp-sky .clean-page{margin:0;min-height:0;flex:1}
+.fp-sky .clean-page .clean-landing{margin:0;align-items:flex-start;text-align:left;padding:0;max-width:none}
+.fp-sky .clean-page .clean-hero{position:absolute;width:0;height:0;overflow:hidden;margin:0;opacity:0;pointer-events:none}
+.fp-sky .clean-page .clean-found{margin:0;font-size:var(--t-title);font-weight:600;letter-spacing:-.04em;line-height:1.05;color:var(--ink)}
+.fp-sky .clean-page .clean-found.fp-total{font-size:var(--t-number);line-height:1;letter-spacing:-.045em;margin-top:-2px}
+.fp-sky .clean-page .clean-sub{margin:14px 0 0;color:var(--ink-dim);font-size:var(--t-sub);line-height:1.3}
+.fp-sky .clean-page .clean-narrow{max-width:460px}
+.fp-sky .clean-page .clean-actions{margin:28px 0 0;display:flex;gap:12px;justify-content:flex-start}
+.fp-sky .clean-page .clean-xl{font-size:var(--t-button)}
+.fp-sky .clean-page .clean-break,.fp-sky .clean-page .clean-note{margin:14px 0 0;color:var(--ink-dim);font-size:var(--t-small);text-align:left}
+.fp-sky .clean-foot{position:static;margin:14px 0 0;padding:0;color:var(--ink-dim);font-size:var(--t-small);text-align:left;justify-content:flex-start;border:0;background:none}
+.fp-groups{list-style:none;margin:22px 0 0;padding:0;width:100%}
+.fp-groups li{border-bottom:1px solid var(--line)}
+.fp-groups li:first-child{border-top:1px solid var(--line)}
+.fp-grouprow{display:flex;align-items:center;gap:16px;width:100%;min-height:65px;padding:0;border:0;background:none;color:var(--ink);text-align:left}
+.fp-sq{width:14px;height:14px;border-radius:3px;flex:none;background:var(--group-unneeded)}
+.fp-grouprow[data-group=large] .fp-sq{background:var(--group-large)}
+.fp-grouprow[data-group=duplicates] .fp-sq{background:var(--group-duplicate)}
+.fp-grouptext{flex:1;min-width:0;font-size:var(--t-row);font-weight:500}
+.fp-grouptext b{font-weight:500}
+.fp-val{font-size:var(--t-row);font-weight:500;font-variant-numeric:tabular-nums}
+.fp-arrow{color:var(--ink-dim);font-size:22px;width:14px;text-align:right}
+.fp-sky .clean-progress{height:8px;border-radius:4px;background:var(--track);width:100%;margin-top:18px;overflow:hidden}
+.fp-sky .clean-progress i{display:block;height:100%;background:var(--progress);border-radius:4px}
+.fp-sky .clean-foot,.fp-sky .clean-foot span{text-align:left;justify-content:flex-start;display:flex;flex-wrap:wrap;gap:6px}
+.fp-sky .update-banner,.fp-sky .updbar,.fp-sky [class*=update-banner]{margin:0 0 14px;max-width:none}
+
+/* headings and text */
+.fp-sky .phead{display:block;margin:0 0 14px;padding:0}
+.fp-sky .phead h1,.fp-sky .page-title,.fp-sky .review-page h1,.fp-sky h1{font-size:var(--t-title);font-weight:600;letter-spacing:-.04em;line-height:1.05;margin:0;color:var(--ink)}
+.fp-sky .phead p,.fp-sky h1+p{font-size:var(--t-sub);color:var(--ink-dim);margin:10px 0 0;line-height:1.3}
+.fp-sky h2,.fp-sky h3{font-size:var(--t-section);font-weight:600;color:var(--ink)}
+.fp-sky .muted,.fp-sky .small,.fp-sky .path,.fp-sky small{color:var(--ink-dim)}
+.fp-sky .org-crumbs{display:none}
+.fp-sky .org-head .org-head-main h1{font-size:var(--t-title)}
+.fp-sky .empty,.fp-sky .apps-empty,.fp-sky .review-empty,.fp-sky .scn-empty,.fp-sky .share-empty{background:none;border:0;padding:20px 0;text-align:left;align-items:flex-start;color:var(--ink-dim);font-size:var(--t-sub)}
+.fp-sky .empty b,.fp-sky .apps-empty b{display:block;color:var(--ink);font-size:var(--t-row);font-weight:500}
+.fp-sky .card,.fp-sky .scope-card,.fp-sky .nd-card,.fp-sky .send-pick-tile{background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none}
+
+/* banners and notes: plain text with a coloured word, no panels */
+.fp-sky .banner,.fp-sky .op-banner{background:none;border:0;border-left:0;padding:0;margin:0 0 12px;color:var(--ink-dim);font-size:var(--t-small);border-radius:0;box-shadow:none}
+.fp-sky .op-banner.ok{background:none;align-items:center}
+.fp-sky .banner.err,.fp-sky .op-banner.err{color:var(--failed-text)}
+.fp-sky .banner.warn,.fp-sky .op-banner.warn{color:var(--partial)}
+.fp-sky .banner b{color:var(--ink)}
+.fp-sky [class*=update],.fp-sky .updbanner{background:none;border:0;border-radius:0;padding:0;box-shadow:none}
+.fp-sky .chip{background:var(--control-quiet);border:0;color:var(--ink-dim);border-radius:12px;padding:2px 10px;font-size:14px}
+.fp-sky .chip.warn{color:var(--partial)}.fp-sky .chip.ok{color:var(--done)}.fp-sky .chip.err{color:var(--failed-text)}
+
+/* fields */
+.fp-sky input[type=search],.fp-sky input[type=text],.fp-sky input:not([type]),.fp-sky input[type=number],.fp-sky textarea,.fp-sky .fld,.fp-sky .st-input,.fp-sky .st-textarea,.fp-sky .scn-search{background:var(--field);border:1px solid var(--field-edge);border-radius:19px;color:var(--ink);font-size:var(--t-small);height:38px;padding:0 14px;font-family:inherit}
+.fp-sky textarea,.fp-sky .st-textarea{height:auto;border-radius:12px;padding:10px 14px}
+.fp-sky ::placeholder{color:rgba(255,255,255,.55)}
+.fp-sky select,.fp-sky .st-select{background:var(--control);border:0;border-radius:16px;height:32px;padding:0 14px;color:var(--ink);font-size:var(--t-small);font-weight:500;font-family:inherit}
+.fp-sky .seg{background:none;border:0;padding:0;gap:0;display:flex;gap:20px}
+.fp-sky .seg button{background:none;color:var(--ink-dim);font-size:var(--t-section);font-weight:600;padding:0 0 6px;border-radius:0;border-bottom:2px solid transparent}
+.fp-sky .seg button.on{background:none;color:var(--ink);border-bottom-color:var(--ink)}
+
+/* checkboxes and switches */
+.fp-sky input[type=checkbox]{-webkit-appearance:none;appearance:none;width:22px;height:22px;border-radius:6px;border:1.5px solid var(--check-edge);background:var(--check-off);display:inline-grid;place-content:center;flex:none;margin:0}
+.fp-sky input[type=checkbox]:checked,.fp-sky input[type=checkbox]:indeterminate{background:var(--accent);border-color:var(--accent)}
+.fp-sky input[type=checkbox]:checked::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+.fp-sky input[type=checkbox]:indeterminate::after{content:"";width:11px;height:2.5px;background:#fff;border-radius:2px}
+.fp-sky input[type=radio]{-webkit-appearance:none;appearance:none;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--check-edge);background:var(--check-off);display:inline-grid;place-content:center;flex:none;margin:0}
+.fp-sky input[type=radio]:checked{background:var(--accent);border-color:var(--accent)}
+.fp-sky input[type=radio]:checked::after{content:"";width:8px;height:8px;border-radius:50%;background:#fff}
+.fp-sky .toggle{width:44px;height:26px;border-radius:13px;background:var(--control);border:0}
+.fp-sky .toggle.on{background:var(--accent)}
+.fp-sky .toggle::after{width:22px;height:22px;background:#fff}
+.fp-sky .toggle.on::after{left:20px;background:#fff}
+
+/* rows */
+.fp-sky .row,.fp-sky .scn-row,.fp-sky .history-row,.fp-sky .dup-row{min-height:var(--row-h);border-bottom:1px solid var(--line);font-size:var(--t-row);background:none;padding-left:0;padding-right:0}
+.fp-sky .row:hover,.fp-sky .scn-row:hover{background:none}
+.fp-sky table{border-collapse:collapse;width:100%}
+.fp-sky th{color:var(--ink-dim);font-size:var(--t-small);font-weight:500;text-align:left;border-bottom:1px solid var(--line)}
+.fp-sky td{border-bottom:1px solid var(--line);padding:12px 6px}
+
+/* dialogs, menus and toasts are glass */
+.fp-sky dialog,.fp-sky .modal,.fp-sky .dialog,.fp-sky [role=dialog]{background:var(--glass-panel);box-shadow:var(--glass-edge),0 24px 70px rgba(0,0,0,.55);border:0;border-radius:20px;color:var(--ink)}
+dialog::backdrop{background:rgba(5,7,12,.5)}
+.fp-sky .toast,.fp-sky .toasts>*{background:var(--glass-panel);box-shadow:var(--glass-edge);border:0;border-radius:24px;color:var(--ink)}
+@media (prefers-reduced-transparency:reduce){.fp-sky dialog,.fp-sky .modal,.fp-sky [role=dialog],.fp-sky .toast{background:var(--glass-window-solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
+
+/* update notice: one quiet line */
+.fp-sky .upd,.fp-sky .update-bar{font-size:var(--t-small)}
+.fp-sky .update-banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .update-banner .flex-1{flex:1 1 100%;font-size:var(--t-small)}
+.fp-sky .update-banner b{font-weight:600;color:var(--ink)}
+.fp-sky .update-banner .small{font-size:14px}
+/* short windows: one line, so the page keeps room for its main button */
+@media (max-height:700px){.fp-sky .update-banner{flex-wrap:nowrap;margin:0 0 6px}.fp-sky .update-banner .flex-1{flex:1 1 0;min-width:0}.fp-sky .update-banner .small{display:none}.fp-sky .update-banner .btn{flex:none;height:28px;padding:0 12px}}
+/* the logo's tiles on black, filling the left end of the bar; the bar's edge line is drawn on top so it runs all the way round */
+.fp-sky .topnav-tabs{box-shadow:none}
+.fp-sky .topnav-tabs::after{content:"";position:absolute;inset:0;border-radius:20px;box-shadow:var(--glass-edge),inset 0 0 0 1px rgba(255,255,255,.14);pointer-events:none;z-index:3}
+.fp-sky .topnav-logo{width:40px;height:40px;padding:0;border-radius:50%;background:#000;object-fit:contain;margin:-4px 6px -4px -4px;align-self:center;flex:none;pointer-events:none}
+
+
+/* interface size, set by lib/zoom.ts */
+.fp-sky .stage,.fp-sky .fp-veil{zoom:var(--fp-zoom,1)}
+.fp-sky .window dialog{max-height:calc(100vh / var(--fp-zoom,1) - 40px)}
+/* the bar gives things up in order of importance when it gets narrow, so nothing overlaps */
+@container shell (max-width:1040px){.fp-sky .topnav-brand b{display:none}.fp-sky .topnav{grid-template-columns:0 auto minmax(0,1fr);justify-content:start;column-gap:0}.fp-sky .topnav-end{margin-left:12px}}
+@container shell (max-width:860px){.fp-sky .topnav-pill{display:none}}
+@container shell (max-width:760px){.fp-sky .topnav-tab{padding:0 11px}}

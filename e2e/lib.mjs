@@ -18,7 +18,7 @@ const INSTRUMENT = (overrides) => {
   window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
     const entry = { cmd, req: args?.req ?? null };
     window.__E2E.calls.push(entry);
-    const custom = window.__E2E_RESPOND__?.(cmd, args);
+    const custom = await window.__E2E_RESPOND__?.(cmd, args);
     if (custom !== undefined) return structuredClone(custom);
     try { return await inner(cmd, args); } catch (e) { entry.error = e?.message ?? String(e); throw e; }
   };
@@ -35,11 +35,14 @@ export async function launch() {
 export async function openPage(browser, url, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   const page = await context.newPage();
+  page.setDefaultTimeout(12000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(`PAGEERROR: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error" && !/favicon|DevTools/.test(m.text())) errors.push(m.text().slice(0, 300)); });
   page.on("dialog", (d) => { errors.push(`NATIVE ${d.type()}: ${d.message()}`); d.dismiss().catch(() => {}); });
   if (options.storage) await page.addInitScript((entries) => { for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v); }, options.storage);
+  // The 3D brain is off in tests: several test browsers drawing it at once starve the graphics chip. E2E_BRAIN=1 turns it on.
+  if (!process.env.E2E_BRAIN) await page.addInitScript(() => { window.__FP_NO_BRAIN__ = true; });
   await page.addInitScript({ content: HARNESS });
   await page.addInitScript(INSTRUMENT, options.overrides ?? {});
   if (options.respond) await page.addInitScript({ content: `window.__E2E_RESPOND__ = ${options.respond};` });

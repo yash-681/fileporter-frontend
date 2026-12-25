@@ -1,0 +1,245 @@
+/* Clean tab screens on the night sky: home, review, category, confirm, run, result.
+   Presentation only. Text sits straight on the sky; rows are 64px with a thin line below. */
+
+/* ---- home ---- */
+.fp-sky .clean-page .clean-xl{height:var(--button-h);padding:0 24px;font-size:var(--t-button);border-radius:25px}
+.fp-sky .clean-page .clean-actions .btn.pri:not(:disabled){box-shadow:none}
+.fp-sky .clean-page .clean-foot{align-items:flex-start;text-align:left;padding:0;margin:14px 0 0;gap:4px}
+.fp-sky .clean-page .clean-foot span{display:block}
+.fp-sky .clean-page .clean-note{color:var(--ink-dim);max-width:none}
+/* When the whole page scrolls, it fades out over its last 22px. This lets the last line scroll clear of that. */
+.fp-sky .clean-page:not(:has(.clean-landing:is(.is-choose,.is-scanning,.is-error))){padding-bottom:22px}
+.fp-sky .fp-grouptext{display:flex;flex-direction:column;gap:1px;line-height:1.2}
+.fp-sky .fp-grouptext small{font-size:var(--t-small);font-weight:400;color:var(--ink-dim)}
+.fp-sky .fp-grouprow{min-height:var(--row-h)}
+.fp-sky .clean-skel{background:var(--control-quiet)}
+
+/* ---- review: the column is a flex box, the list scrolls, the foot stays ---- */
+.fp-sky .content:has(.review-page:not(.review-portal)){overflow:hidden;-webkit-mask-image:none;mask-image:none}
+.fp-sky .page-transition:has(> .review-page){flex:1;min-height:0;display:flex;flex-direction:column}
+.fp-sky .review-page:not(.review-portal){max-width:none;margin:0;padding:0;flex:1;min-height:0;display:flex;flex-direction:column;color:var(--ink)}
+.fp-sky .review-page .review-head{display:block;margin:0 0 6px}
+.fp-sky .review-back{display:inline-flex;align-items:center;gap:2px;height:32px;margin:-2px 0 6px -5px;padding:0;border:0;background:none;color:var(--ink);font-size:var(--t-button);font-weight:500;font-family:inherit}
+.fp-sky .review-back:hover{color:var(--ink);filter:brightness(1.2)}
+.fp-sky .review-page .review-head h1{font-size:var(--t-title);font-weight:600;letter-spacing:-.04em;line-height:1.05;margin:0}
+.fp-sky .review-page .review-head h1.t50,.fp-sky .review-dialog h2.t50{font-size:50px}
+.fp-sky .review-page .review-head h1.t44{font-size:44px}
+.fp-sky .review-page .review-head p{margin:10px 0 0;color:var(--ink-dim);font-size:var(--t-sub);line-height:1.3}
+.fp-sky .review-page .review-updating{color:var(--ink-dim)}
+.fp-sky .review-tabs{display:flex;gap:20px;margin:16px 0 4px;flex:none}
+.fp-sky .review-tabs button{height:36px;padding:0 0 6px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--ink-dim);font-size:var(--t-section);font-weight:500;font-family:inherit}
+.fp-sky .review-tabs button.on{color:var(--ink);border-bottom-color:var(--ink)}
+.fp-sky .review-page .review-note{display:block;margin:10px 0 0;padding:0;border:0;border-radius:0;background:none;color:var(--ink-dim);font-size:var(--t-small);flex:none}
+.fp-sky .review-page .review-note>.btn{margin:8px 8px 0 0}.fp-sky .review-page .review-note:has(>.btn)>span{display:block}
+.fp-sky .review-page .review-note.warn{background:none;color:var(--partial)}
+.fp-sky .review-page .review-note.err{background:none;color:var(--failed-text)}
+.fp-sky .review-page .review-note b{display:inline;color:var(--ink);font-weight:600}
+
+.fp-sky .review-page .review-cats{flex:1;min-height:0;display:flex;flex-direction:column;gap:0;overflow:hidden auto;margin-top:8px;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.fp-sky .review-page .review-cat{background:none;border-radius:0;overflow:visible;flex:none}
+.fp-sky .review-page .review-cat-row{display:flex;align-items:center;gap:16px;min-height:var(--row-h);padding:0;border-bottom:1px solid var(--line)}
+.fp-sky .review-page .review-check{width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:0}
+.fp-sky .review-page .review-check input{width:22px;height:22px;margin:0;accent-color:initial}
+.fp-sky .review-page .review-cat-main{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:0;min-height:var(--row-h);border:0;background:none;color:var(--ink);text-align:left;font-family:inherit}
+.fp-sky .review-page .review-cat-main:hover .review-cat-title b{text-decoration:none}
+.fp-sky .review-page .review-cat-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;line-height:1.2}
+.fp-sky .review-page .review-cat-title b{font-size:var(--t-row);font-weight:500;color:var(--ink)}
+.fp-sky .review-page .review-cat-desc{display:block;margin:0;font-size:var(--t-small);color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fp-sky .review-cat-fig{display:flex;flex-direction:column;align-items:flex-end;gap:1px;line-height:1.2;flex:none}
+.fp-sky .review-page .review-cat-size{font:inherit;font-size:var(--t-row);font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fp-sky .review-cat-count{font-size:var(--t-small);color:var(--ink-dim);font-variant-numeric:tabular-nums}
+.fp-sky .review-page .review-cat-selected{flex:1;font-size:var(--t-row);font-weight:600}
+/* category screen */
+.fp-sky .review-page.in-cat .review-cats{overflow:hidden;-webkit-mask-image:none;mask-image:none;margin-top:14px}
+.fp-sky .review-page .review-cat.open{flex:1;min-height:0;display:flex;flex-direction:column}
+.fp-sky .review-search{position:relative;display:block;margin:0 0 4px;flex:none}
+.fp-sky .review-search svg{position:absolute;left:14px;top:10px;color:var(--ink-dim);pointer-events:none}
+.fp-sky .review-search input{width:100%;box-sizing:border-box;padding-left:40px;font-size:var(--t-small)}
+.fp-sky .review-page .review-cat.open .review-cat-row{margin-top:10px}
+.fp-sky .review-page .review-items{flex:1;min-height:0;display:flex;flex-direction:column;gap:0;padding:0;border:0;overflow:hidden auto;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.fp-sky .review-page .review-item{display:block;min-height:0;padding:0;border-radius:0;background:none;border-bottom:1px solid var(--line);flex:none}
+.fp-sky .review-page .review-item.selected,.fp-sky .review-page .review-item:hover{background:none}
+.fp-sky .review-item-row{display:flex;align-items:center;gap:16px;min-height:var(--row-h)}
+.fp-sky .review-page .review-item-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:0;min-height:var(--row-h);justify-content:center;border:0;background:none;color:var(--ink);text-align:left;font-family:inherit;line-height:1.2}
+.fp-sky .review-page .review-item-main b{max-width:100%;font-size:var(--t-row);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fp-sky .review-page .review-item-main:hover b{text-decoration:none}
+.fp-sky .review-page .review-item-main>span{max-width:100%;display:flex;align-items:center;gap:7px;color:var(--ink-dim);font-size:var(--t-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fp-sky .review-page .review-dot{width:7px;height:7px;flex:none;border-radius:50%;display:inline-block;margin:0}
+.fp-sky .review-page .review-dot.proof{background:var(--ink)}
+.fp-sky .review-page .review-dot.hint{border:1.5px solid var(--ink-dim);background:none;box-sizing:border-box}
+.fp-sky .review-item-fig{display:flex;flex-direction:column;align-items:flex-end;gap:1px;line-height:1.2;flex:none;max-width:140px}
+.fp-sky .review-page .review-size{width:auto;font:inherit;font-size:var(--t-row);font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+.fp-sky .review-page .review-when{width:auto;font-size:var(--t-small);color:var(--ink-dim);white-space:nowrap}
+.fp-sky .review-chev{color:var(--ink-dim);width:14px;display:grid;place-items:center;flex:none}
+.fp-sky .review-detail{padding:2px 0 14px 38px}
+.fp-sky .review-detail .file-preview,.fp-sky .review-detail .file-preview.large{height:130px;margin-bottom:10px;border-radius:12px}
+.fp-sky .review-detail dl{display:grid;grid-template-columns:auto 1fr;gap:0 20px;margin:0}
+.fp-sky .review-detail dt{color:var(--ink-dim);font-size:var(--t-small);line-height:30px}
+.fp-sky .review-detail dd{margin:0;text-align:right;font-size:var(--t-small);line-height:30px;color:var(--ink);word-break:break-word}
+.fp-sky .review-detail dd.review-notes{line-height:1.35;padding:5px 0}
+.fp-sky .review-detail .review-note-line{display:block}
+.fp-sky .review-detail .review-tag{font-style:normal;color:var(--partial)}
+.fp-sky .review-detail-note{margin:6px 0 0;color:var(--ink-dim);font-size:var(--t-small)}
+.fp-sky .review-detail-actions{display:flex;gap:8px;margin-top:12px}
+.fp-sky .review-page .review-more{align-self:flex-start;margin:12px 0 4px}
+.fp-sky .review-page .review-more-note{margin:12px 0 0;color:var(--ink-dim);font-size:var(--t-small)}
+.fp-sky .review-page .review-hint{display:flex;gap:8px;align-items:baseline;margin:14px 0 8px;color:var(--ink-dim);font-size:var(--t-small);line-height:1.35;border:0;background:none}
+.fp-sky .review-page .review-hint .review-dot{flex:none;transform:translateY(-1px)}
+.fp-sky .review-page .review-skeleton{display:flex;align-items:center;gap:16px;min-height:var(--row-h);padding:0;border-bottom:1px solid var(--line);background:none}
+.fp-sky .review-page .review-skel{background:var(--control-quiet)}
+.fp-sky .review-page .review-state{color:var(--ink-dim);font-size:var(--t-small)}
+.fp-sky .review-page .review-empty{align-items:flex-start;text-align:left;padding:24px 0;gap:8px;color:var(--ink-dim);font-size:var(--t-sub)}
+.fp-sky .review-page .review-empty svg{display:none}
+.fp-sky .review-page .review-empty b{font-size:var(--t-row);font-weight:500;color:var(--ink)}
+.fp-sky .review-page .review-empty .btn{margin-top:14px}
+.fp-sky .review-page .review-error{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:18px 0}
+.fp-sky .review-page .review-error svg{display:none}
+
+/* foot: buttons, then one fact. It sits under the list inside the column, never over it */
+.fp-sky .review-page.review-portal{display:block;flex:none}
+.fp-sky .review-page .review-bar{position:static;display:block;flex:none;margin:0;padding:14px 0 0;border:0;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.fp-sky .review-bar-btns{display:flex;gap:12px}
+.fp-sky .review-page .review-bar-go{height:var(--button-h);padding:0 24px;font-size:var(--t-button)}
+.fp-sky .review-page .review-bar-clear{background:var(--control);color:var(--ink)}
+.fp-sky .review-page .review-bar-info{margin:12px 0 0;color:var(--ink-dim);font-size:var(--t-small);display:block}
+
+/* ---- confirm, run and result: a full column screen, not a popup ---- */
+.fp-sky .review-page.is-confirming>:not(dialog){visibility:hidden}
+.fp-sky .review-page .review-dialog{position:fixed;inset:auto;left:var(--col-left);top:calc(var(--bar-h) + var(--col-top));bottom:var(--col-bottom);width:var(--col-w);max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--ink);overflow:visible;flex-direction:column}
+.fp-sky .review-page .review-dialog[open]{display:flex;animation:fp-in .42s cubic-bezier(.2,.8,.2,1)}
+.fp-sky .review-page .review-dialog::backdrop{background:transparent}
+.fp-sky .review-dialog h2{display:flex;align-items:center;gap:16px;margin:0;font-size:var(--t-title);font-weight:600;letter-spacing:-.04em;line-height:1.05;flex:none}
+.fp-sky .review-dialog-lead{margin:10px 0 0;color:var(--ink-dim);font-size:var(--t-sub);line-height:1.3;flex:none}
+.fp-sky .review-dialog .review-back{margin-bottom:6px}
+.fp-sky .review-scroll{flex:1;min-height:0;overflow:hidden auto;margin-top:18px;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.fp-sky .review-sec{margin:0 0 4px;font-size:var(--t-section);font-weight:600;color:var(--ink)}
+.fp-sky .review-sec~.review-sec,.fp-sky .review-every~.review-sec{margin-top:22px}
+.fp-sky .review-cleanlist{list-style:none;margin:0;padding:0}
+.fp-sky .review-cleanlist li{display:flex;align-items:center;gap:16px;min-height:var(--row-h);border-bottom:1px solid var(--line)}
+.fp-sky .review-cleanlist .fp-sq{width:14px;height:14px;border-radius:3px;background:var(--group-unneeded);flex:none}
+.fp-sky .review-cleanlist .fp-sq[data-group=large]{background:var(--group-large)}
+.fp-sky .review-cleanlist .fp-sq[data-group=duplicates]{background:var(--group-duplicate)}
+.fp-sky .review-cleanname{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;line-height:1.2}
+.fp-sky .review-cleanname b{font-size:var(--t-row);font-weight:500}
+.fp-sky .review-cleanname small{font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .review-every{margin:8px 0 0}
+.fp-sky .review-every summary{color:var(--link);font-size:var(--t-small);font-weight:600;list-style:none;padding:4px 0}
+.fp-sky .review-every summary::-webkit-details-marker{display:none}
+.fp-sky .review-page .review-minilist{max-height:none;overflow:visible;margin:6px 0 0}
+.fp-sky .review-page .review-mini{min-height:40px;padding:0;border-bottom:1px solid var(--line);gap:12px;font-size:var(--t-small)}
+.fp-sky .review-page .review-mini .review-ficon{background:none;width:20px;height:20px;color:var(--ink-dim)}
+.fp-sky .review-page .review-mini .review-size{font-size:var(--t-small);font-weight:500}
+.fp-sky .review-page .review-mini-more{color:var(--ink-dim);padding:8px 0}
+.fp-sky .review-page .review-dialog-status{color:var(--ink-dim);font-size:var(--t-small);margin:12px 0}
+.fp-sky .review-page .review-dialog .review-note{margin:12px 0 0}
+.fp-sky .review-page .review-dialog .review-note .clean-link{margin-left:6px}
+.fp-sky .review-page .review-methods{margin:0;padding:0;border:0;min-width:0}
+.fp-sky .review-page .review-method{display:flex;align-items:center;gap:16px;min-height:var(--row-h);padding:0;border-radius:0;background:none;border-bottom:1px solid var(--line);color:var(--ink)}
+.fp-sky .review-page .review-method:hover,.fp-sky .review-page .review-method.on{background:none}
+.fp-sky .review-page .review-method input{width:22px;height:22px;margin:0}
+.fp-sky .review-page .review-method>span{display:flex;flex-direction:column;gap:1px;line-height:1.2}
+.fp-sky .review-page .review-method b{font-size:var(--t-row);font-weight:500}
+.fp-sky .review-page .review-method span span{color:var(--ink-dim);font-size:var(--t-small)}
+.fp-sky .review-page .review-method.off{opacity:.5}
+.fp-sky .review-page .review-field{margin:14px 0 0;color:var(--ink-dim);font-size:var(--t-small);gap:6px}
+.fp-sky .review-page .review-field input{height:38px;border-radius:19px}
+.fp-sky .review-page .review-confirm{margin:12px 0 0;font-size:var(--t-small);gap:12px;color:var(--ink)}
+.fp-sky .review-page .review-confirm-box{margin:16px 0 0;color:var(--ink);font-size:var(--t-small)}
+.fp-sky .review-page .review-dialog-foot{display:flex;justify-content:flex-start;align-items:center;gap:12px;margin:14px 0 0;padding:0;flex:none}
+.fp-sky .review-dialog-foot .btn{height:var(--button-h);padding:0 24px}
+.fp-sky .review-page .review-confirm-btn.dan{background:var(--danger);border:0;color:#fff;font-weight:600}
+.fp-sky .review-running{display:flex;flex-direction:row;align-items:center;gap:20px;margin:18px 0 0;flex:none}
+.fp-sky .review-progress{flex:1;height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.fp-sky .review-progress i{display:block;height:100%;background:var(--progress);border-radius:4px}
+.fp-sky .review-running b{font-size:22px;font-weight:500;font-variant-numeric:tabular-nums}
+.fp-sky .review-page .review-dialog-hint{margin:12px 0 0;color:var(--ink-dim);font-size:var(--t-small)}
+.fp-sky .review-badge{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;flex:none;color:#07090f;background:var(--done)}
+.fp-sky .review-badge.partial{background:var(--partial)}
+.fp-sky .review-badge.failed{background:var(--failed)}
+.fp-sky .review-page .review-result svg{color:inherit}
+.fp-sky .review-page.review-portal{max-width:none;margin:0;padding:0}
+.fp-sky:has(.review-dialog[open]) .update-banner{visibility:hidden}
+.fp-sky .review-page .review-method{padding:10px 0}
+.fp-sky .review-detail .file-preview,.fp-sky .review-detail .file-preview.large{height:100px}
+.fp-sky .review-page .review-dialog{height:auto}
+.fp-sky .review-scroll{padding-bottom:24px}
+.fp-sky .review-page .review-note.review-confirm-box{color:var(--ink)}
+.fp-sky .review-page .review-items{padding-bottom:22px}
+.fp-sky .review-page .review-cats{padding-bottom:22px;box-sizing:border-box}
+.fp-sky .review-dialog .review-back{align-self:flex-start}
+.fp-sky .review-back{margin-left:0}
+@media (max-height:700px){
+  .fp-sky .clean-page .clean-found.fp-total{font-size:88px}
+  .fp-sky .review-page .review-head h1{font-size:48px}
+  .fp-sky .review-dialog h2{font-size:44px}
+}
+.fp-sky .review-chev svg{width:14px;height:14px}
+@media (max-height:700px){
+  .fp-sky .review-page.in-cat .review-head p{font-size:var(--t-small);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;margin-top:6px}
+  .fp-sky .review-page.in-cat .review-head h1{font-size:40px}
+  .fp-sky .review-page .review-cat.open .review-cat-row{margin-top:6px}
+}
+.fp-sky .review-detail .file-preview,.fp-sky .review-detail .file-preview.large{height:100px!important;min-height:0!important;aspect-ratio:auto!important;max-height:100px}
+.fp-sky .review-page .review-item-main>span{display:block}
+.fp-sky .review-page .review-item-main>span .review-dot{display:inline-block;margin-right:7px}
+
+/* ---- rows with a status ring: folders of a scan, categories of a clean-up, its result and its undo ---- */
+.fp-sky .clean-lines{list-style:none;margin:18px 0 0;padding:0;width:100%}
+.fp-sky .clean-lines li{display:flex;align-items:center;gap:16px;min-height:var(--row-h);border-bottom:1px solid var(--line);box-sizing:border-box}
+.fp-sky .clean-lines .review-cleanname{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;line-height:1.25;overflow-wrap:anywhere}
+.fp-sky .clean-lines .review-cleanname b{font-size:var(--t-row);font-weight:500}
+.fp-sky .clean-lines .review-cleanname small{font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .clean-line-state{flex:none;max-width:60%;font-size:var(--t-row);color:var(--ink-dim);font-variant-numeric:tabular-nums;text-align:right}
+.fp-sky .clean-left{padding:10px 0}
+.fp-sky .clean-left.partial .clean-why{color:var(--partial)}
+.fp-sky .clean-left.failed .clean-why{color:var(--failed-text)}
+.fp-sky .clean-ring{width:24px;height:24px;flex:none;display:grid;place-items:center;border-radius:50%;color:#07090f}
+.fp-sky .clean-ring.done{background:var(--done)}
+.fp-sky .clean-ring.partial{background:var(--partial)}
+.fp-sky .clean-ring.partial b{font-size:15px;font-weight:700;line-height:1}
+.fp-sky .clean-ring.failed{background:var(--failed)}
+.fp-sky .clean-ring.neutral{background:var(--neutral)}
+.fp-sky .clean-ring circle{fill:none;stroke:var(--check-edge);stroke-width:2}
+.fp-sky .clean-ring .fill{stroke:var(--progress);transform:rotate(-90deg);transform-origin:center}
+.fp-sky .clean-ring .turning{animation:clean-turn 1.1s linear infinite}
+.fp-sky .clean-ring svg{width:24px;height:24px}
+.fp-sky .clean-ring:not(.waiting,.working) svg{width:15px;height:15px}
+.fp-sky .review-badge.neutral{background:var(--neutral)}
+.fp-sky .review-badge b{font-size:32px;font-weight:700;line-height:1;letter-spacing:0}
+@keyframes clean-turn{to{transform:rotate(360deg)}}
+/* nothing real to measure: the bar moves without claiming a share */
+.fp-sky .review-progress i.turning{width:30%;animation:clean-slide 1.4s ease-in-out infinite alternate}
+@keyframes clean-slide{from{transform:translateX(0)}to{transform:translateX(233%)}}
+@media (prefers-reduced-motion:reduce){.fp-sky .clean-ring .turning,.fp-sky .review-progress i.turning{animation:none}}
+.fp-sky .review-dialog h2:focus,.fp-sky .clean-page h1:focus{outline:none}
+.fp-sky .review-dialog h2 .review-badge svg{width:32px;height:32px}
+/* the list takes the room it needs and scrolls only when it must, so the buttons follow it directly */
+.fp-sky .clean-lines.review-scroll{flex:0 1 auto;padding-bottom:0;-webkit-mask-image:none;mask-image:none}
+.fp-sky .clean-lines.review-scroll~.review-dialog-foot{margin-top:24px}
+
+/* ---- what to scan, scanning ---- */
+.fp-sky .content:has(.clean-landing:is(.is-choose,.is-scanning,.is-error)){overflow:hidden;-webkit-mask-image:none;mask-image:none}
+.fp-sky .page-transition:has(.clean-landing:is(.is-choose,.is-scanning,.is-error)){flex:1;min-height:0;display:flex;flex-direction:column}
+.fp-sky .clean-page:has(.clean-landing:is(.is-choose,.is-scanning,.is-error)){flex:1;min-height:0;display:flex;flex-direction:column}
+.fp-sky .clean-landing:is(.is-choose,.is-scanning,.is-error){flex:1;min-height:0;max-height:100%}
+.fp-sky .clean-landing>*,.fp-sky .review-scan>*{flex:none}
+.fp-sky .clean-landing .clean-scroll,.fp-sky .review-scan .clean-scroll{flex:0 1 auto;min-height:var(--row-h);width:100%;overflow:hidden auto}
+.fp-sky .clean-scroll>.clean-lines{margin-top:10px}
+.fp-sky .clean-landing .review-running,.fp-sky .review-scan .review-running{width:100%}
+.fp-sky .clean-page .clean-landing .clean-scroll~.clean-actions{margin-top:24px}
+.fp-sky .clean-page .review-check{width:22px;height:22px;flex:none;display:grid;place-items:center}
+.fp-sky .clean-page .review-check input:disabled{opacity:.5}
+.fp-sky .clean-page .clean-found.t50{font-size:50px}
+.fp-sky .clean-page .clean-found.t44{font-size:44px}
+.fp-sky .review-scan{flex:1;min-height:0;display:flex;flex-direction:column;align-items:flex-start}
+.fp-sky .review-scan .clean-sub{margin:4px 0 0;color:var(--ink-dim);font-size:var(--t-sub)}
+.fp-sky .review-scan .clean-actions{margin-top:24px}
+.fp-sky .review-scan .clean-break{margin:14px 0 0;color:var(--ink-dim);font-size:var(--t-small)}
+@media (max-height:700px){
+  .fp-sky .clean-page .clean-found:not(.fp-total,.t50,.t44){font-size:48px}
+  .fp-sky .clean-page .clean-found:is(.t50,.t44){font-size:40px}
+  .fp-sky .clean-lines{margin-top:12px}
+  /* a cut-off list fades, so it is clear there is more */
+  .fp-sky .clean-lines.review-scroll{padding-bottom:22px;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+  .fp-sky .clean-lines.review-scroll~.review-dialog-foot{margin-top:10px}
+}

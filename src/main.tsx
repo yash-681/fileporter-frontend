@@ -2,7 +2,10 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { startEventRouter } from "./backend/events";
+import { installZoom } from "./lib/zoom";
 import "./index.css";
+
+installZoom();
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 startEventRouter().then(

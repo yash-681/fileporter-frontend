@@ -1,0 +1,32 @@
+/* Exact values from the approved design (theme: Graphite Dark). */
+:root {
+  /* text */
+  --ink: #f6f6f8; --ink-dim: #c3c5ce; --ink-tab: #d2d2d6; --link: #7fbaff;
+  /* surfaces */
+  --sky: #07090f;
+  --glass: rgba(58, 64, 82, 0.34);          /* top bar capsule, storage pill, gear, legend */
+  --glass-window: rgba(32, 36, 48, 0.90);   /* Settings, menus, toasts */
+  --glass-solid: #262a35; --glass-window-solid: #232732; /* when Reduce transparency is on */
+  --glass-blur: blur(28px) saturate(1.7); --glass-window-blur: blur(44px) saturate(1.7);
+  --glass-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 0.5px rgba(255, 255, 255, 0.13);
+  --veil: linear-gradient(90deg, rgba(5, 7, 12, 0.86) 0, rgba(5, 7, 12, 0.72) 480px, rgba(5, 7, 12, 0) 760px); /* between sky and text */
+  /* controls */
+  --accent: #0a6fe8; --on-accent: #ffffff; --danger: #c93a30; --progress: #2b8bff;
+  --control: rgba(255, 255, 255, 0.17); --control-on: rgba(255, 255, 255, 0.24); --control-quiet: rgba(255, 255, 255, 0.07);
+  --field: rgba(0, 0, 0, 0.30); --field-edge: rgba(255, 255, 255, 0.24);
+  --check-off: rgba(255, 255, 255, 0.10); --check-edge: rgba(255, 255, 255, 0.38);
+  --line: rgba(255, 255, 255, 0.17);
+  /* status */
+  --done: #30d158; --partial: #ffb340; --failed: #ff6b61; --failed-text: #ff8a80; --neutral: #c3c5ce; --waiting: #7fbaff;
+  /* Clean groups */
+  --group-large: #d8402f; --group-duplicate: #e8dcc6; --group-unneeded: #8f8a83;
+  /* file types */
+  --type-documents: #e8dcc6; --type-images: #d8402f; --type-videos: #7fa3d8; --type-audio: #8a7fc0; --type-archives: #dda031; --type-code: #5fa58c; --type-other: #7b7e88;
+  /* type */
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", Inter, system-ui, sans-serif;
+  --t-number: 132px;      /* a total of 7 characters or fewer; 104px if longer; 108px for the pairing code */
+  --t-title: 60px;        /* 50px over 15 characters, 44px over 24 */
+  --t-sub: 19px; --t-row: 19px; --t-small: 16px; --t-section: 17px; --t-button: 17px; --t-bar: 13px;
+  /* layout */
+  --bar-h: 64px; --col-left: 40px; --col-w: 500px; --col-top: 16px; --col-bottom: 28px; --row-h: 64px; --button-h: 50px;
+}

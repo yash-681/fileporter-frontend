@@ -208,7 +208,7 @@ function Scan() {
 }
 
 export const scanPage: PageDef = {
-  title: "Clean up",
+  title: "Organize",
   sub: "Choose a folder to scan. FilePorter reads metadata only and never changes files during a scan.",
   spec: {
     purpose:

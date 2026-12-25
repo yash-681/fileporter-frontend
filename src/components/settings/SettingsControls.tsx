@@ -1,29 +1,36 @@
-import { useId, type ReactNode } from "react";
-import { AlertCircle, Check, ChevronRight } from "lucide-react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { AlertCircle, Check } from "lucide-react";
 import { cx } from "../../lib/cx";
+import { PopMenu } from "./PopMenu";
 
-/** A titled group of rows. Titles are sentence case, not tracked uppercase eyebrows. */
-export function SettingsGroup({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+/** A group of rows, with an optional title and one line under it. */
+export function SettingsGroup({ title, hint, children }: { title?: string; hint?: ReactNode; children: ReactNode }) {
   const id = useId();
   return (
-    <section className="st-group" aria-labelledby={id}>
-      <h3 id={id}>{title}</h3>
+    <section className="st-group" aria-labelledby={title ? id : undefined}>
+      {title && <h3 id={id}>{title}</h3>}
       {hint && <p className="st-group-hint">{hint}</p>}
       <div className="st-rows">{children}</div>
     </section>
   );
 }
 
-/** Advanced options, collapsed until asked for. */
-export function SettingsMore({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+/** Advanced options, hidden behind a button until asked for. `reveal` opens them, e.g. when a field inside needs fixing. */
+export function SettingsMore({ title, hint, show = "Show Details", hide = "Hide Details", reveal = false, children }: {
+  title: string;
+  hint?: ReactNode;
+  show?: string;
+  hide?: string;
+  reveal?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(reveal);
+  useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
   return (
-    <details className="st-more">
-      <summary><ChevronRight size={14} aria-hidden="true" />{title}</summary>
-      <div className="st-more-body">
-        {hint && <p className="st-group-hint">{hint}</p>}
-        {children}
-      </div>
-    </details>
+    <SettingsGroup title={title} hint={hint}>
+      {open && children}
+      <div className="st-actions"><button type="button" className="btn st-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? hide : show}</button></div>
+    </SettingsGroup>
   );
 }
 
@@ -51,11 +58,9 @@ export function SettingRow({ id, title, hint, hintClassName, error, stack, child
       <div className="st-row-text">
         {id ? <label className="st-row-title" htmlFor={id}>{title}</label> : <span className="st-row-title">{title}</span>}
         {hint && <span className={cx("st-row-hint", hintClassName)} id={id ? hintId(id) : undefined}>{hint}</span>}
+        {error && <span className="st-field-error" id={id ? errorId(id) : undefined}><AlertCircle size={14} aria-hidden="true" />{error}</span>}
       </div>
-      {(children || error) && <div className={cx("st-row-ctl", error && "has-error")}>
-        {children}
-        {error && <p className="st-field-error" id={id ? errorId(id) : undefined}><AlertCircle size={13} aria-hidden="true" />{error}</p>}
-      </div>}
+      {children && <div className="st-row-ctl">{children}</div>}
     </div>
   );
 }
@@ -112,14 +117,12 @@ export function RetentionSelect({ id, value, disabled, describedBy: description,
     : [...RETENTION_PRESETS.slice(0, -1), [value, `${value.toLocaleString()} ${value === 1 ? "day" : "days"}`] as [number, string], RETENTION_PRESETS[RETENTION_PRESETS.length - 1]]
       .sort((a, b) => (a[0] || Infinity) - (b[0] || Infinity));
   return (
-    <select id={id} className="st-select" value={value} disabled={disabled} aria-describedby={description}
-      onChange={(event) => onChange(Number(event.target.value))}>
-      {options.map(([days, text]) => <option key={days} value={days}>{text}</option>)}
-    </select>
+    <PopMenu id={id} label="Keep undo history for" value={String(value)} disabled={disabled} describedBy={description}
+      options={options.map(([days, text]) => [String(days), text] as const)} onChange={(days) => onChange(Number(days))} />
   );
 }
 
-/** Keys of a keyboard shortcut. */
+/** Keys of a keyboard shortcut, written the way the system writes them. */
 export function Keys({ keys }: { keys: string[] }) {
-  return <span className="st-keys">{keys.map((key) => <kbd key={key} className="kbd">{key}</kbd>)}</span>;
+  return <kbd className="st-value st-keys">{keys.map((key) => key === "Delete" && keys[0] === "⌘" ? "⌫" : key).join(" ")}</kbd>;
 }

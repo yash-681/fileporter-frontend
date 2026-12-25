@@ -1,0 +1,6 @@
+.busy{display:inline-flex;align-items:center;gap:8px;margin:0;color:var(--ink2);font-size:13px;opacity:0;animation:busy-in .2s ease .3s forwards}
+p.busy{display:flex}
+.busy-dot{flex:none;width:12px;height:12px;border:2px solid var(--control);border-top-color:var(--acc);border-radius:50%;animation:busy-spin .9s linear infinite}
+@keyframes busy-in{to{opacity:1}}
+@keyframes busy-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.busy-dot{animation:none;border-top-color:var(--control);background:radial-gradient(circle,var(--acc) 0 30%,transparent 35%)}}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronLeft } from "lucide-react";
 import type { AppError } from "@bindings/AppError";
 import type { TransferConflict } from "@bindings/TransferConflict";
 import { toAppError } from "../backend/call";
@@ -15,7 +16,7 @@ function PairDialog({ pairing }: { pairing: Pairing }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  const remaining = Math.max(0, Math.ceil((Date.parse(pairing.expiresAt) - now) / 1000));
+  const remaining = Math.max(0, Math.ceil((Date.parse(pairing.expiresAt) - now) / 1000)) || 0;
   const reply = async (accept: boolean) => {
     setBusy(true);
     setError(null);
@@ -24,19 +25,20 @@ function PairDialog({ pairing }: { pairing: Pairing }) {
     finally { setBusy(false); }
   };
   return (
-    <div className="scrim on">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="pair-title">
-        <div className="mh"><h2 id="pair-title">Pair with {pairing.deviceName}</h2></div>
-        <div className="mb">
-          <p>Compare this code on both computers. Both people must approve the match.</p>
-          <div className="code">{pairing.code.replace(/^(\d{3})(\d{3})$/, "$1 $2")}</div>
-          <p>{pairing.approved ? "Waiting for the other computer…" : `Code expires in ${Number.isFinite(remaining) ? remaining : 0} seconds.`}</p>
-          {error && <div className="banner err" role="alert">{error.code === "E_INTERNAL" ? "Pairing failed." : error.message} ({error.code})</div>}
-        </div>
-        <div className="mf">
+    <div className="pair-scrim">
+      <div className="pair-screen" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+        <button type="button" className="xfer-back" disabled={busy} onClick={() => { void reply(false); }}><ChevronLeft size={18} aria-hidden="true" />Devices</button>
+        <h2 id="pair-title" className="sr">Pair with {pairing.deviceName}</h2>
+        <div className="pair-code" aria-label={`Pairing code ${pairing.code}`}>{pairing.code.replace(/^(\d{3})(\d{3})$/, "$1 $2")}</div>
+        <p className="pair-sub">Check that {pairing.deviceName} shows the same code</p>
+        {error && <div className="banner err" role="alert">{error.code === "E_INTERNAL" ? "Pairing failed." : error.message} </div>}
+        <div className="xfer-btns">
+          {!pairing.approved && <button className="btn pri" disabled={busy || !remaining} onClick={() => { void reply(true); }}>Codes Match</button>}
           <button className="btn" disabled={busy} onClick={() => { void reply(false); }}>{pairing.incoming && !pairing.approved ? "Decline" : "Cancel"}</button>
-          {!pairing.approved && <button className="btn pri" disabled={busy || !Number.isFinite(remaining) || remaining <= 0} onClick={() => { void reply(true); }}>Codes match</button>}
         </div>
+        <p className="xfer-note">{pairing.approved ? `Waiting for ${pairing.deviceName} to approve it too…`
+          : !remaining ? "The code has expired. Go back and pair again."
+          : `The code expires in ${remaining} ${remaining === 1 ? "second" : "seconds"}. Both people must approve it.`}</p>
       </div>
     </div>
   );

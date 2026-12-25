@@ -1,13 +1,13 @@
 // Shared model for the Clean landing and the "Ready to clean" review: categories, items and the helpers both
 // the live (desktop) and sample (browser prototype) data sources use.
-import { Archive, Clock, Code2, Copy, Download, HardDrive, type LucideIcon } from "lucide-react";
+import { Archive, Clock, Code2, Copy, Download, Eraser, HardDrive, PackageX, ShieldAlert, type LucideIcon } from "lucide-react";
 import type { FileKind } from "@bindings/FileKind";
 import type { SuggestionItem } from "@bindings/SuggestionItem";
 import type { SuggestionKind } from "@bindings/SuggestionKind";
 import type { RegenerableFolder } from "@bindings/RegenerableFolder";
 import { inferFileKind } from "../../lib/categoryFiles";
 
-export type CleanCategoryId = "duplicates" | "temporary" | "developer" | "installer" | "large" | "old";
+export type CleanCategoryId = "duplicates" | "temporary" | "developer" | "installer" | "large" | "old" | "junk" | "leftovers" | "system";
 /** The three groups the landing's breakdown links name. */
 export type CleanGroup = "large" | "duplicates" | "unnecessary";
 
@@ -23,12 +23,15 @@ export interface CleanCategoryDef {
 }
 
 export const CATEGORY_DEFS: CleanCategoryDef[] = [
-  { id: "duplicates", name: "Duplicate files", description: "Identical copies, checked byte for byte. One copy of each is always kept.", icon: Copy, group: "duplicates", preselect: true },
-  { id: "temporary", name: "Temporary files", description: "Unfinished downloads and temporary files that apps no longer need.", icon: Clock, group: "unnecessary", preselect: true },
-  { id: "developer", name: "Developer files", description: "Dependency and build folders that can be created again, such as node_modules.", icon: Code2, group: "unnecessary", preselect: true },
-  { id: "installer", name: "Installers", description: "Installer files for apps. Once an app is installed, you rarely need these.", icon: Download, group: "unnecessary", preselect: false },
-  { id: "large", name: "Large files", description: "Over 500 MB. Nothing here is selected for you, so look through them first.", icon: HardDrive, group: "large", preselect: false },
-  { id: "old", name: "Old files", description: "Not changed in over a year. Nothing here is selected for you.", icon: Archive, group: "large", preselect: false },
+  { id: "duplicates", name: "Duplicate files", description: "Identical copies. One of each stays", icon: Copy, group: "duplicates", preselect: true },
+  { id: "temporary", name: "Temporary files", description: "Unfinished downloads and temporary files", icon: Clock, group: "unnecessary", preselect: true },
+  { id: "developer", name: "Developer files", description: "Build output and packages you can rebuild", icon: Code2, group: "unnecessary", preselect: true },
+  { id: "junk", name: "System junk", description: "App caches and logs. Apps make these again", icon: Eraser, group: "unnecessary", preselect: true },
+  { id: "leftovers", name: "Leftovers from removed apps", description: "Settings and data of apps you removed", icon: PackageX, group: "unnecessary", preselect: false },
+  { id: "system", name: "System-wide junk", description: "Asks for your password. Can’t be undone", icon: ShieldAlert, group: "unnecessary", preselect: false },
+  { id: "installer", name: "Installers", description: "Setup files you rarely need twice", icon: Download, group: "unnecessary", preselect: false },
+  { id: "large", name: "Large files", description: "Over 500 MB. Look through them first", icon: HardDrive, group: "large", preselect: false },
+  { id: "old", name: "Old files", description: "Not changed for over a year", icon: Archive, group: "large", preselect: false },
 ];
 export const CATEGORY_BY_ID = Object.fromEntries(CATEGORY_DEFS.map((def) => [def.id, def])) as Record<CleanCategoryId, CleanCategoryDef>;
 
@@ -38,7 +41,9 @@ export interface CleanItem {
   category: CleanCategoryId;
   scanId: string;
   /** A file of the scan (cleanup_preview) or a whole folder (regenerable_folders_preview). */
-  target: { type: "file"; fileId: string } | { type: "folder"; relPath: string };
+  target: { type: "file"; fileId: string } | { type: "folder"; relPath: string }
+    /** Measured by the junk commands, not by a scan: a rule id, a leftover app or a system location. Never a path. */
+    | { type: "junk"; kind: "rule" | "orphan" | "system"; id: string };
   suggestionId?: string;
   name: string;
   /** Absolute path, display only. */
@@ -54,6 +59,13 @@ export interface CleanItem {
   preselect: boolean;
   fileKind: FileKind;
   fileCount?: number;
+  /** Junk only: when the backend measured it, and whether that came from its saved index rather than a fresh look. */
+  measuredAt?: string;
+  cached?: boolean;
+  /** Junk only: what happens to it, shown in the details and the confirmation. */
+  handling?: string;
+  /** Junk only: the app that must be closed first, or a measuring caveat. */
+  caution?: string;
 }
 
 export interface CleanCategory extends CleanCategoryDef {
@@ -81,6 +93,7 @@ const KIND_TO_CATEGORY: Record<SuggestionKind, CleanCategoryId> = {
 const KIND_ORDER: SuggestionKind[] = ["duplicates", "temporary", "installer", "large", "old"];
 
 const pathKey = (path: string) => path.replace(/[\\/]+$/, "").normalize("NFC").toLowerCase();
+export const isInside = (path: string, folder: string) => insideAny(path, [pathKey(folder)]);
 const insideAny = (path: string, folders: string[]) => {
   const p = pathKey(path);
   return folders.some((folder) => p.startsWith(`${folder}/`) || p.startsWith(`${folder}\\`));
@@ -109,7 +122,7 @@ export interface ScanResult {
  * rebuildable folder are covered by that folder; a duplicate's kept copy is never offered elsewhere, so selecting
  * everything can never remove every copy of a file.
  */
-export function buildCleanData(results: ScanResult[]): CleanData {
+export function buildCleanData(results: ScanResult[], extras: CleanItem[] = []): CleanData {
   const lists = new Map<CleanCategoryId, CleanItem[]>(CATEGORY_DEFS.map((def) => [def.id, []]));
   const more = new Map<CleanCategoryId, { count: number; bytes: number }>(CATEGORY_DEFS.map((def) => [def.id, { count: 0, bytes: 0 }]));
   for (const result of results) {
@@ -146,6 +159,7 @@ export function buildCleanData(results: ScanResult[]): CleanData {
       extra.bytes += Math.max(0, list.bytes - loadedBytes);
     }
   }
+  for (const item of extras) lists.get(item.category)?.push(item);
   const categories = CATEGORY_DEFS.map((def) => ({
     ...def, items: lists.get(def.id)!.sort((a, b) => b.sizeBytes - a.sizeBytes), more: more.get(def.id)!,
   })).filter((category) => category.items.length || category.more.count);
@@ -154,7 +168,7 @@ export function buildCleanData(results: ScanResult[]): CleanData {
     categories,
     totalBytes: categories.reduce((sum, category) => sum + bytesOf(category.items) + category.more.bytes, 0),
     itemCount: categories.reduce((sum, category) => sum + category.items.length + category.more.count, 0),
-    scannedAt,
+    scannedAt: scannedAt ?? extras.map((item) => item.measuredAt ?? item.modifiedAt).filter(Boolean).sort().pop(),
     duplicatesUnchecked: results.filter((result) => !result.duplicatesChecked).map((result) => result.folderName),
   };
 }
@@ -178,7 +192,7 @@ export const firstOfGroup = (data: CleanData, group: CleanGroup) => data.categor
 export function size(bytes: number): string {
   if (bytes < 1e3) return `${bytes} B`;
   const [value, unit] = bytes < 1e6 ? [bytes / 1e3, "KB"] : bytes < 1e9 ? [bytes / 1e6, "MB"] : bytes < 1e12 ? [bytes / 1e9, "GB"] : [bytes / 1e12, "TB"];
-  return `${value >= 100 || unit === "KB" ? Math.round(value) : value >= 10 ? Math.round(value) : value.toFixed(1)} ${unit}`;
+  return `${unit === "GB" || unit === "TB" ? value.toFixed(1) : value >= 10 || unit === "KB" ? Math.round(value) : value.toFixed(1)} ${unit}`;
 }
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;

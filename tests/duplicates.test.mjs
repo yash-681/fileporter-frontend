@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { errorDetail, hiddenNotices, initialSelection, removesEveryCopy } from "../src/lib/duplicates.ts";
+import { carrySelection, errorDetail, hiddenNotices, initialSelection, removesEveryCopy } from "../src/lib/duplicates.ts";
 
 const group = (overrides) => ({
   groupId: "g", suggestedKeepId: "a", preselect: true, kept: false, fileCount: 2,
@@ -12,6 +12,17 @@ test("only preselected, unkept groups tick extra copies, never the suggested kee
   assert.deepEqual(initialSelection([group({ preselect: false })], {}), { a: false, b: false });
   assert.deepEqual(initialSelection([group({ kept: true })], {}), { a: false, b: false });
   assert.deepEqual(initialSelection([group()], { b: false }), { a: false, b: false });
+});
+
+test("loading the same groups again keeps what was chosen, but never every copy", () => {
+  assert.deepEqual(carrySelection([group()], { b: false }), { a: false, b: false });
+  assert.deepEqual(carrySelection([group()], { a: true, b: false }), { a: true, b: false });
+  // Copies on a page that isn't loaded yet keep their choice too.
+  assert.deepEqual(carrySelection([group()], { z: true }), { a: false, b: true, z: true });
+  // The copy that was going to stay is gone: ticking both of the others would leave none.
+  const smaller = group({ suggestedKeepId: "b", files: [{ id: "b" }, { id: "c" }] });
+  assert.deepEqual(carrySelection([smaller], { a: false, b: true, c: true }), { a: false, b: false, c: true });
+  assert.deepEqual(carrySelection([group({ kept: true })], { a: false, b: true }), { a: false, b: false });
 });
 
 test("unlisted copies count towards keeping one", () => {

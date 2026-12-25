@@ -2,12 +2,14 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { Draft } from "immer";
 import type { AppError } from "@bindings/AppError";
 import type { GrantedFolder } from "@bindings/GrantedFolder";
+import type { ScanProgress } from "@bindings/ScanProgress";
 import type { ScanSummary } from "@bindings/ScanSummary";
 import { api } from "../backend/api";
 import { toAppError } from "../backend/call";
 import { track } from "../backend/events";
 import { knownScan, recordScan } from "../backend/knownScans";
 import { useApp, type AppState } from "./AppContext";
+import { createCell } from "./cell";
 import type { ScopeWorkspace, WorkspaceScope } from "./scopeTypes";
 
 export type { ScopeWorkspace, WorkspaceScope } from "./scopeTypes";
@@ -28,6 +30,15 @@ export function useGrantedFolders() {
   useEffect(() => { void reloadGrantedFolders(); }, []);
   return { folders, error, reload: reloadGrantedFolders };
 }
+
+/** Progress of the running scan. Kept out of AppContext: it changes many times a second and every page reads that. */
+const scanProgress = createCell<Record<string, ScanProgress>>({});
+/** Latest progress of the scan behind `liveScan`, or null before its first event. */
+export function useScanProgress(): ScanProgress | null {
+  const operationId = useApp().state.liveScan.operationId;
+  return useSyncExternalStore(scanProgress.subscribe, () => (operationId && scanProgress.get()[operationId]) || null);
+}
+const forgetProgress = (operationId: string) => scanProgress.set(({ [operationId]: _, ...rest }) => rest);
 
 /** Points a workspace at a scope. Results from the previous scope are dropped at once, so they can't flash. */
 function point(draft: Draft<AppState>, workspace: ScopeWorkspace, scope: WorkspaceScope | null) {
@@ -61,9 +72,10 @@ export function useScope(workspace: ScopeWorkspace = "cleanup") {
     let stop = () => {};
     stop = track(operationId, (event) => {
       if (event.name === "scan://progress") {
-        update((s) => { if (s.liveScan.operationId === operationId) s.liveScan.progress = event.payload; });
+        scanProgress.set((all) => ({ ...all, [operationId]: event.payload }));
       } else if (event.name === "scan://completed") {
         recordScan(event.payload.summary);
+        forgetProgress(operationId);
         update((s) => {
           if (s.liveScan.operationId !== operationId) return;
           s.liveScan.summary = event.payload.summary;
@@ -75,6 +87,7 @@ export function useScope(workspace: ScopeWorkspace = "cleanup") {
         announce(`Scan complete. ${event.payload.summary.filesScanned} files.`);
         queueMicrotask(() => stop());
       } else if (event.name === "op://completed" && event.payload.status !== "completed") {
+        forgetProgress(operationId);
         update((s) => {
           if (s.liveScan.operationId !== operationId) return;
           s.liveScan.status = event.payload.status === "cancelled" ? "cancelled" : "failed";
@@ -152,7 +165,15 @@ export function useScope(workspace: ScopeWorkspace = "cleanup") {
     });
   }, [update, workspace]);
 
-  return { scope, set, reset: () => set(null), chooseAll, showLocation, useFolder, pickFolder, scan, cancel, focusScan };
+  /** Clean (or a rescan elsewhere) replaced this folder's scan and the backend dropped the old one: carry on with the new one. */
+  const adopt = useCallback((summary: ScanSummary) => update((s) => {
+    if (s.scopes[workspace]?.folderId !== summary.folderId || s.liveScan.status === "scanning") return;
+    s.liveScan.summary = summary;
+    s.liveScan.status = "completed";
+    s.liveScan.error = null;
+  }), [update, workspace]);
+
+  return { scope, adopt, set, reset: () => set(null), chooseAll, showLocation, useFolder, pickFolder, scan, cancel, focusScan };
 }
 
 export type ScopeApi = ReturnType<typeof useScope>;

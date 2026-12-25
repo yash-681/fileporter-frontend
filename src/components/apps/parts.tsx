@@ -1,11 +1,13 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+import type { SampleApp } from "../../data/apps";
 import { cx } from "../../lib/cx";
 
 export function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-export function lastUsedText(days: number) {
+export function lastUsedText(days: number | null) {
+  if (days === null) return "last used unknown";
   if (days <= 0) return "active today";
   if (days === 1) return "active yesterday";
   if (days < 14) return `last used ${days} days ago`;
@@ -14,11 +16,25 @@ export function lastUsedText(days: number) {
   return "last used over a year ago";
 }
 
+export const removesOf = (app: SampleApp, chk: Record<string, boolean>) => app.files.filter((f) => chk[f.key]);
+export const reviewOf = (app: SampleApp, chk: Record<string, boolean>) => app.files.filter((f) => !f.ready && !chk[f.key]);
+/** The app itself among its files; the others are caches, settings and data. */
+export const bundleOf = (app: SampleApp) => app.files.find((f) => f.kind === "Application");
+/** The app itself would go, not just some of its files. */
+export const removesApp = (app: SampleApp, chk: Record<string, boolean>) => { const b = bundleOf(app); return !!b && !!chk[b.key]; };
+
+/** The letter on an app's tile, in the list and on the brain. */
+export const letterOf = (name: string) => name.trim().slice(0, 1).toUpperCase();
+
 /** Letter tile standing in for the app icon. */
-export function AppIcon({ name, color, size = "md" }: { name: string; color: string; size?: "sm" | "md" }) {
+export function AppIcon({ name, color, size = "md", icon }: { name: string; color: string; size?: "sm" | "md"; icon?: string }) {
+  const [broken, setBroken] = useState(false);
+  if (icon && !broken) {
+    return <img className={cx("apps-icon", "real", size === "sm" && "sm")} src={icon} alt="" aria-hidden="true" onError={() => setBroken(true)} />;
+  }
   return (
     <span className={cx("apps-icon", size === "sm" && "sm")} style={{ "--ac": color } as CSSProperties} aria-hidden="true">
-      {name.slice(0, 1)}
+      {letterOf(name)}
     </span>
   );
 }
@@ -29,5 +45,31 @@ export function Check({ checked, label, onChange, disabled }: { checked: boolean
     <label className="apps-check">
       <input type="checkbox" checked={checked} onChange={onChange} disabled={disabled} aria-label={label} />
     </label>
+  );
+}
+
+export type Mark = "done" | "partial" | "failed" | "undone";
+const MARKS: Record<Mark, [string, string]> = {
+  done: ["var(--done)", "M7 12.4l3.4 3.4L17 9"],
+  partial: ["var(--partial)", "M12 6.8v6M12 16.6v.1"],
+  failed: ["var(--failed)", "M8.4 8.4l7.2 7.2M15.6 8.4l-7.2 7.2"],
+  undone: ["var(--neutral)", "M7 12.4l3.4 3.4L17 9"],
+};
+
+/** The 24px status ring of a row: fills while working, then a solid mark. Also the 56px badge beside a result title. */
+export function Ring({ share = 0, mark, size = 24 }: { share?: number; mark?: Mark; size?: number }) {
+  if (mark) {
+    return (
+      <svg className="apps-ring" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill={MARKS[mark][0]} />
+        <path d={MARKS[mark][1]} stroke="#14161b" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="apps-ring" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" stroke="rgba(255,255,255,.38)" strokeWidth="2" />
+      <circle className="apps-ring-arc" cx="12" cy="12" r="10" stroke="var(--progress)" strokeWidth="2.6" strokeDasharray="63" strokeDashoffset={63 * (1 - share)} transform="rotate(-90 12 12)" />
+    </svg>
   );
 }

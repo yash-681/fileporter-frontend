@@ -1,97 +1,108 @@
+// Organize → Files: every indexed file, the ones to organize, duplicates and large files. The Duplicates tab lives here
+// too (same page and address), so both keep their place while the other is on show.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp, ChevronsUpDown, Search, X, XCircle } from "lucide-react";
 import type { AppError } from "@bindings/AppError";
+import type { CategorizePreviewRequest } from "@bindings/CategorizePreviewRequest";
+import type { CleanupAction } from "@bindings/CleanupAction";
+import type { DuplicateGroup } from "@bindings/DuplicateGroup";
 import type { FileDetail } from "@bindings/FileDetail";
 import type { FileItem } from "@bindings/FileItem";
 import type { FileKind } from "@bindings/FileKind";
+import type { FileListRequest } from "@bindings/FileListRequest";
 import type { FileSortKey } from "@bindings/FileSortKey";
-import { api } from "../backend/api";
-import { isAppError, toAppError } from "../backend/call";
-import { onBackendEvent, track } from "../backend/events";
-import { forgetScan, useKnownScans } from "../backend/knownScans";
-import { useScope } from "../state/scope";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, Copy, Filter, FolderInput, FolderOpen, HardDrive, Info, RefreshCw, Search, SlidersHorizontal, X, XCircle } from "lucide-react";
-import type { CleanupAction } from "@bindings/CleanupAction";
-import { hasCommand } from "../backend/features";
-import { DupDetails, DupItem, DupItemList, StatusMark, type DupTone } from "../components/DuplicateParts";
-import { cx } from "../lib/cx";
-import { useOrganizeCounts } from "../backend/organizeCounts";
-import { FileViewSelector, useFileViewSize } from "../components/FileVisuals";
-import { PlanCard, PlanStatus, usePlanFlow } from "./LivePlan";
-import { FilePreview } from "../components/FileVisuals";
-import { fmt } from "../lib/format";
-import { CATEGORY_LABELS, KIND_COLORS, createThumbnailLoader, fileDate, fileType, inferFileKind } from "../lib/categoryFiles";
-import { FOCUS_LABELS, LARGE_FILE_BYTES, withContextSort, type OrganizeFocus, type ScanFilter } from "../lib/navigation";
-import { staleScanMessages } from "../lib/scanStaleness";
-import type { DuplicateGroup } from "@bindings/DuplicateGroup";
 import type { PlannedAction } from "@bindings/PlannedAction";
+import { api } from "../backend/api";
+import { toAppError } from "../backend/call";
+import { onBackendEvent, track } from "../backend/events";
+import { hasCommand } from "../backend/features";
+import { forgetScan, knownScan, useKnownScans } from "../backend/knownScans";
+import { changes, refreshOrganizeCounts, useConflictPolicy, useOrganizeCounts } from "../backend/organizeCounts";
+import { useChangedBetween, useDuplicateList, useFileList, useOrganizePlan } from "../backend/organizeLists";
+import { feedBrain, useBrainFeed } from "../brain/feed";
+import { DupDetails } from "../components/DuplicateParts";
+import { FilePreview } from "../components/FileVisuals";
+import { ProtectedNotice, isAllProtected } from "../components/ProtectedNotice";
+import { agoText, dayText } from "../components/organize/ago";
+import { CATEGORY_LABELS, createThumbnailLoader, fileDate, fileType, inferFileKind } from "../lib/categoryFiles";
+import { cx } from "../lib/cx";
+import { fmt } from "../lib/format";
+import { useRemoveShortcut } from "../lib/removeShortcut";
+import { LARGE_FILE_BYTES, withContextSort, type OrganizeFocus, type ScanFilter } from "../lib/navigation";
+import { KIND_SQUARES, folderOf, kindOfFolder, lastName, tilde } from "../components/organize/planText";
+import { staleScanMessages } from "../lib/scanStaleness";
 import { useApp } from "../state/AppContext";
+import { createCell, useCell } from "../state/cell";
+import { duplicatesAsList } from "../state/organizeView";
+import { useScanProgress, useScope } from "../state/scope";
+import { LiveDuplicates, checkEnded } from "./LiveDuplicates";
+import { PlanScreen, PlanStatus, usePlanFlow, type MakePlan } from "./LivePlan";
 
-function errorOf(error: unknown): AppError {
-  return isAppError(error) ? error : { code: "E_INTERNAL", message: String(error), retryable: false };
+const KINDS = ["document", "image", "video", "audio", "archive", "code", "other"] as const;
+const PILLS: [OrganizeFocus, string][] = [["organise", "To organize"], ["duplicates", "Duplicates"], ["large", "Large"]];
+const SORTS: [string, string][] = [["modified:desc", "Newest"], ["modified:asc", "Oldest"], ["name:asc", "Name"], ["name:desc", "Name, Z to A"], ["largest:asc", "Largest"], ["size:asc", "Smallest"], ["kind:asc", "Type"], ["location:asc", "Location"]];
+/** Rows drawn at once in "To organize"; the counts always cover the whole list. */
+const ROWS = 100;
+
+/** A file of the organize preview, with where it goes. */
+interface TodoFile { action: PlannedAction; file: FileItem; to: string }
+function todoFile(action: PlannedAction): TodoFile {
+  const to = lastName(folderOf(action.to ?? ""));
+  return { action, to, file: { id: action.fileId, name: action.name, path: action.from, location: [], sizeBytes: action.sizeBytes,
+    fileKind: kindOfFolder(to) ?? inferFileKind(action.name), isPlaceholder: false, isSymlink: false } };
 }
+
+const many = (count: number, one = "file", other = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : other}`;
 
 export function LiveScan() {
   const { state, update, consumeShortcut, setScanFilter } = useApp();
+  const ping = state.backend?.ping;
   const scan = state.liveScan;
+  const scanning = scan.status === "scanning";
+  const summary = scan.summary;
+  const scanId = summary?.scanId;
   const scope = useScope("cleanup");
   const searchRef = useRef<HTMLInputElement>(null);
-  const chooseFolderRef = useRef<HTMLButtonElement>(null);
   const retryNewFolder = useRef(false);
-  const detailRef = useRef<HTMLDivElement>(null);
-  const infoButtonRef = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [startError, setStartError] = useState<AppError | null>(null);
-  const [query, setQuery] = useState("");
-  // Kept while another Organize tab is shown (the app filter is cleared there), so this tab keeps its list.
+
+  // Kept while another page is shown (the app filter is cleared there), so this one keeps its list.
   const heldFilter = useRef(state.scanFilter);
   if (state.page === "scan") heldFilter.current = state.scanFilter;
   const scanFilter = heldFilter.current;
+  const asList = useCell(duplicatesAsList);
   const focus = scanFilter?.focus;
+  const duplicatesTab = focus === "duplicates" && !asList;
+  useEffect(() => { if (focus !== "duplicates") duplicatesAsList.set(false); }, [focus]);
+  const duplicatesOpened = useRef(false);
+  if (duplicatesTab) duplicatesOpened.current = true;
   const kind: FileKind | "" = scanFilter?.kind ?? "";
-  // Type, sort and Overview context live in one URL-backed filter, so they never disagree.
+  // Type, sort and focus live in one URL-backed filter, so they never disagree.
   const sort: FileSortKey = scanFilter?.sort ?? "name";
   const descending = !!scanFilter?.descending && sort !== "largest";
   const patchFilter = (patch: ScanFilter) => setScanFilter({ ...scanFilter, ...patch });
-  const setKind = (value: FileKind | "") => patchFilter({ kind: value || undefined });
-  const setSort = (value: FileSortKey) => patchFilter({ sort: value });
-  const setDescending = (value: boolean) => patchFilter({ descending: value });
-  const clearContext = () => patchFilter({ focus: undefined, kind: undefined });
-  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
-  const [items, setItems] = useState<FileItem[]>([]);
-  const [nextCursor, setNextCursor] = useState<string>();
-  const [loading, setLoading] = useState(false);
-  const [detail, setDetail] = useState<FileDetail | null>(null);
-  const [includeHidden, setIncludeHidden] = useState(false);
-  const [total, setTotal] = useState<number>();
+
+  const [query, setQuery] = useState("");
   const [minMb, setMinMb] = useState("");
   const [maxMb, setMaxMb] = useState("");
   const [after, setAfter] = useState("");
   const [before, setBefore] = useState("");
-  const [changedFolder, setChangedFolder] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [includeHidden, setIncludeHidden] = useState(false);
   const [picked, setPicked] = useState<Map<string, FileItem>>(new Map());
-  const [listRevision, setListRevision] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [rows, setRows] = useState(ROWS);
   const [cleanupAction, setCleanupAction] = useState<CleanupAction>("trash");
   const [archiveName, setArchiveName] = useState("");
-  const [viewSize, setViewSize] = useFileViewSize();
-  const cleanup = usePlanFlow(() => { setPicked(new Map()); setListRevision((value) => value + 1); });
-  const organise = usePlanFlow(() => { setConfirmOrganise(false); setListRevision((value) => value + 1); });
-  const [confirmOrganise, setConfirmOrganise] = useState(false);
+  const [behind, setBehind] = useState(false);
 
-  useEffect(() => {
-    if (!detail) return;
-    detailRef.current?.focus({ preventScroll: true });
-    detailRef.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  }, [detail]);
+  const reload = () => { refreshOrganizeCounts(); setRevision((value) => value + 1); };
+  const cleanup = usePlanFlow(() => { setPicked(new Map()); setRevision((value) => value + 1); }, reload);
+  const organise = usePlanFlow((result) => { setBehind(result.failed + result.skipped > 0); setRevision((value) => value + 1); }, reload);
+  const planOpen = cleanup.open || organise.open;
 
-  const scanId = scan.summary?.scanId;
-  const scanFolderId = scan.summary?.folderId;
-  useEffect(() => { setChangedFolder(null); setCursors([undefined]); }, [scanId]);
-  useEffect(() => onBackendEvent((event) => {
-    if (event.name === "folder://changed" && event.payload.folderId === scanFolderId) setChangedFolder(event.payload.folderId);
-  }), [scanFolderId]);
-  const stale = !!scan.summary && (scan.summary.stale || changedFolder === scan.summary.folderId);
   const megabytes = (value: string) => value.trim() && Number.isFinite(Number(value)) ? Math.round(Number(value) * 1e6) : undefined;
   const filters = useMemo(() => {
     const min = megabytes(minMb);
@@ -103,62 +114,147 @@ export function LiveScan() {
       ...(before ? { modifiedBefore: new Date(`${before}T23:59:59.999`).toISOString() } : {}),
     };
   }, [minMb, maxMb, after, before]);
-  const clearFilters = () => { setMinMb(""); setMaxMb(""); setAfter(""); setBefore(""); setCursors([undefined]); };
+  const clearFilters = () => { setMinMb(""); setMaxMb(""); setAfter(""); setBefore(""); };
   const activeFilters = [
-    ...(minMb ? [{ key: "min", label: `≥ ${minMb} MB`, clear: () => { setMinMb(""); setCursors([undefined]); } }] : []),
-    ...(maxMb ? [{ key: "max", label: `≤ ${maxMb} MB`, clear: () => { setMaxMb(""); setCursors([undefined]); } }] : []),
-    ...(after ? [{ key: "after", label: `After ${after}`, clear: () => { setAfter(""); setCursors([undefined]); } }] : []),
-    ...(before ? [{ key: "before", label: `Before ${before}`, clear: () => { setBefore(""); setCursors([undefined]); } }] : []),
+    ...(kind ? [{ key: "kind", label: CATEGORY_LABELS[kind], clear: () => patchFilter({ kind: undefined }) }] : []),
+    ...(minMb ? [{ key: "min", label: `At least ${minMb} MB`, clear: () => setMinMb("") }] : []),
+    ...(maxMb ? [{ key: "max", label: `At most ${maxMb} MB`, clear: () => setMaxMb("") }] : []),
+    ...(after ? [{ key: "after", label: `After ${after}`, clear: () => setAfter("") }] : []),
+    ...(before ? [{ key: "before", label: `Before ${before}`, clear: () => setBefore("") }] : []),
   ];
-  const counts = useOrganizeCounts(scanId, state.backend?.ping);
+  const dated = !!(after || before);
+  /** Searched or filtered by hand. A type isn't: the backend makes a preview for just that type. */
+  const narrowed = !!query.trim() || Object.keys(filters).length > 0;
+
+  const policy = useConflictPolicy(state.page === "settings");
+  const counts = useOrganizeCounts(scanId, policy, ping);
+
+  // All files and Large: the indexed files themselves, in the backend's order.
+  const listed = !focus || focus === "large";
+  const fileRequest = useMemo<FileListRequest | null>(() => !scanId || scanning || !listed ? null : {
+    scanId, sort, direction: descending ? "desc" : "asc", ...(kind ? { kind } : {}), ...(query.trim() ? { query: query.trim() } : {}), ...filters,
+    ...(focus === "large" ? { minSize: Math.max(filters.minSize ?? 0, LARGE_FILE_BYTES) } : {}),
+  }, [scanId, scanning, listed, focus, sort, descending, kind, query, filters]);
+  const files = useFileList(fileRequest, revision);
+  // To organize: the preview behind the button, so the list, the count and what moves are the same thing.
+  const planRequest = useMemo<CategorizePreviewRequest | null>(() => scanId && !scanning && focus === "organise" && policy
+    ? { scanId, conflictPolicy: policy, ...(kind ? { kinds: [kind] } : {}) } : null, [scanId, scanning, focus, policy, kind]);
+  const todo = useOrganizePlan(planRequest, narrowed || rows > ROWS, revision);
+  const changed = useChangedBetween(focus === "organise" ? scanId : undefined, filters.modifiedAfter, filters.modifiedBefore);
+  const duplicates = useDuplicateList(scanId && !scanning && focus === "duplicates" && asList ? scanId : null, revision);
+  const list = focus === "organise" ? todo : focus === "duplicates" ? duplicates : files;
+
+  // The backend dropped this scan (a newer one replaced it): carry on with the newer one, or ask to scan again.
+  const missing = files.error?.code === "E_NOT_FOUND" || (focus === "organise" && todo.error?.code === "E_NOT_FOUND") || duplicates.error?.code === "E_NOT_FOUND";
+  useEffect(() => {
+    if (!missing || !summary) return;
+    forgetScan(summary.scanId);
+    const newer = knownScan(summary.folderId);
+    if (newer) { scope.adopt(newer); return; }
+    update((s) => {
+      if (s.liveScan.summary?.scanId !== summary.scanId) return;
+      s.liveScan.summary = null;
+      s.liveScan.status = "idle";
+    });
+  }, [missing]);
+
+  const order = useMemo(() => {
+    const direction = descending ? -1 : 1;
+    const byName = (a: FileItem, b: FileItem) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) || a.id.localeCompare(b.id);
+    return (a: FileItem, b: FileItem) => {
+      switch (sort) {
+        case "largest": return b.sizeBytes - a.sizeBytes || byName(a, b);
+        case "size": return direction * (a.sizeBytes - b.sizeBytes) || byName(a, b);
+        case "kind": return direction * CATEGORY_LABELS[a.fileKind].localeCompare(CATEGORY_LABELS[b.fileKind]) || byName(a, b);
+        case "modified": {
+          const [left, right] = [a, b].map((file) => file.modifiedAt ? Date.parse(file.modifiedAt) : NaN);
+          // Files without a modified time go last in either direction.
+          if (Number.isNaN(left) || Number.isNaN(right)) return Number(Number.isNaN(left)) - Number(Number.isNaN(right)) || byName(a, b);
+          return direction * (left - right) || byName(a, b);
+        }
+        case "location": return direction * a.path.localeCompare(b.path) || byName(a, b);
+        default: return direction * byName(a, b);
+      }
+    };
+  }, [sort, descending]);
+  /** Name and size, the parts of the filter a preview's own files can answer. */
+  const matches = useCallback((file: FileItem) => {
+    const needle = query.trim().toLowerCase();
+    return (!needle || file.name.toLowerCase().includes(needle)) && (filters.minSize === undefined || file.sizeBytes >= filters.minSize)
+      && (filters.maxSize === undefined || file.sizeBytes <= filters.maxSize);
+  }, [query, filters]);
+  const todoFiles = useMemo(() => (todo.plan?.actions ?? []).map(todoFile), [todo.plan]);
+  const shownTodo = useMemo(() => todoFiles.filter((item) => matches(item.file) && (!dated || !!changed.ids?.has(item.file.id)))
+    .sort((a, b) => order(a.file, b.file)), [todoFiles, matches, dated, changed.ids, order]);
+  const shownGroups = useMemo(() => {
+    const inDates = (file: FileItem) => {
+      const at = file.modifiedAt ? Date.parse(file.modifiedAt) : NaN;
+      return !dated || (!Number.isNaN(at) && at >= Date.parse(filters.modifiedAfter ?? "1970-01-01") && at <= (filters.modifiedBefore ? Date.parse(filters.modifiedBefore) : Infinity));
+    };
+    // A group stays whole when any copy matches, so the copies can still be told apart.
+    return (duplicates.page?.items ?? []).filter((group) => group.files.some((file) => matches(file) && inDates(file) && (!kind || file.fileKind === kind)))
+      .sort((a, b) => sort === "largest" ? b.recoverableBytes - a.recoverableBytes || order(a.files[0], b.files[0]) : order(a.files[0], b.files[0]));
+  }, [duplicates.page, matches, dated, filters, kind, sort, order]);
+  const visible = focus === "organise" ? shownTodo.slice(0, rows).map((item) => item.file) : focus === "duplicates" ? shownGroups.flatMap((group) => group.files) : files.page?.items ?? [];
+  const waitingForDates = focus === "organise" && dated && !changed.ids && changed.known;
+  const loading = list.loading || (focus === "organise" && !policy) || waitingForDates || (focus === "organise" && narrowed && !todo.complete && !todo.error);
+
+  // What Organize would move from here. The number on the button is the number that moves.
+  const canPick = hasCommand(ping, "operation_apply_selected");
+  const exact = !narrowed || (canPick && changed.known && !todo.error);
+  const inTodo = focus === "organise";
+  const movable = !inTodo ? counts.movable
+    : narrowed ? (exact && !loading ? shownTodo.filter((item) => changes(item.action)).length : undefined)
+    : todo.plan ? todo.plan.actionCount - (policy === "skip" ? todo.plan.conflictCount : 0) : isAllProtected(todo.error) ? 0 : undefined;
+  const openPlan = () => {
+    if (!scanId || !policy) return;
+    const request = planRequest ?? { scanId, conflictPolicy: policy };
+    const make: MakePlan = () => api.categorizePreview(request);
+    // The plan on screen opens as it is, unless it is about to run out.
+    const loaded = inTodo && todo.plan && Date.parse(todo.plan.expiresAt) - Date.now() > 120_000 ? todo.plan : undefined;
+    void organise.preview(make, inTodo && narrowed ? shownTodo.map((item) => item.file.id) : undefined, loaded);
+  };
+  const showTodo = () => setScanFilter(withContextSort({ ...scanFilter, focus: "organise", sort: undefined }));
+
+  // The brain shows the share of files that sit in their folder, and follows a move while it runs.
+  const rest = useRef(0);
+  const share = counts.pending || counts.organise === undefined ? undefined : counts.organise && summary?.filesScanned ? Math.max(0, 1 - counts.organise / summary.filesScanned) : 1;
+  if (share !== undefined && !organise.operationId) rest.current = share * 40;
+  useBrainFeed("org", share === undefined || organise.operationId || scanning ? null : { live: false, n: Math.round(share * 40), ...(behind ? { bad: true } : {}) });
+  useEffect(() => {
+    if (!organise.operationId || !organise.applied) return;
+    const from = rest.current;
+    const part = Math.min(40 - from, (organise.applied.actionCount / Math.max(1, summary?.filesScanned ?? 1)) * 40);
+    const show = () => {
+      const progress = organise.progress.get();
+      feedBrain("org", { live: true, n: Math.round(from + part * (progress?.total ? progress.completed / progress.total : 0)) });
+    };
+    show();
+    return organise.progress.subscribe(show);
+  }, [organise.operationId]);
+  useEffect(() => { setBehind(false); setPicked(new Map()); cleanup.setPlan(null); }, [scanId]);
+
+  const scanFolderId = summary?.folderId;
+  const [changedFolder, setChangedFolder] = useState<string | null>(null);
+  useEffect(() => { setChangedFolder(null); }, [scanId]);
+  useEffect(() => onBackendEvent((event) => {
+    if (event.name === "folder://changed" && event.payload.folderId === scanFolderId) setChangedFolder(event.payload.folderId);
+  }), [scanFolderId]);
+  const stale = !!summary && (summary.stale || changedFolder === summary.folderId);
+
   const [kindCounts, setKindCounts] = useState<Map<FileKind, number> | null>(null);
   useEffect(() => {
-    if (!scanId || scan.status === "scanning") return;
+    if (!scanId || scanning) return;
     let active = true;
-    api.categoriesSummary({ scanId }).then((rows) => { if (active) setKindCounts(new Map(rows.map((row) => [row.kind, row.fileCount]))); })
+    api.categoriesSummary({ scanId }).then((found) => { if (active) setKindCounts(new Map(found.map((row) => [row.kind, row.fileCount]))); })
       .catch(() => { if (active) setKindCounts(null); });
     return () => { active = false; };
-  }, [scanId, scan.status, listRevision]);
-  /** Exact per-type totals of the organise plan, so counts match the "To organise" filter. */
-  const [organiseKinds, setOrganiseKinds] = useState<Map<FileKind, { count: number; bytes: number; planId: string }> | null>(null);
-  useEffect(() => {
-    setOrganiseKinds(null);
-    if (focus !== "organise" || !scanId || scan.status === "scanning") return;
-    let active = true;
-    const kinds = ["document", "image", "video", "audio", "archive", "code", "other"] as const;
-    Promise.all(kinds.map((k) => api.categorizePreview({ scanId, kinds: [k] }).then((plan) => [k, { count: plan.actionCount, bytes: plan.totalBytes, planId: plan.planId }] as const)))
-      .then((rows) => { if (active) setOrganiseKinds(new Map(rows)); })
-      .catch(() => { if (active) setOrganiseKinds(null); });
-    return () => { active = false; };
-  }, [focus, scanId, scan.status, listRevision]);
-  const typeCount = (value: FileKind) => focus === "organise" ? organiseKinds?.get(value)?.count : focus ? undefined : kindCounts?.get(value);
+  }, [scanId, scanning, revision]);
+  const typeCount = (value: FileKind) => inTodo ? counts.byKind?.find((row) => row.kind === value)?.count : focus ? undefined : kindCounts?.get(value);
   const loadThumbnail = useMemo(() => createThumbnailLoader((id) => api.filesThumbnail({ id })), [scanId]);
-  const cursor = cursors[cursors.length - 1];
-  useEffect(() => { setCursors([undefined]); setPicked(new Map()); setConfirmOrganise(false); }, [focus, kind]);
-  useEffect(() => { setCursors([undefined]); }, [sort, descending]);
-  const grouped = focus === "duplicates" || focus === "organise";
-  const focusList = useFocusFiles(grouped ? focus : undefined, scan.status === "scanning" ? undefined : scanId, listRevision);
-  const organiseRoot = useMemo(() => {
-    const first = focusList.data?.destinations.values().next().value;
-    return first ? tildeDir(tildeDirRaw(first)) : "";
-  }, [focusList.data]);
-  const organiseFiles = useMemo(() => (focusList.data?.groups[0]?.files ?? []).filter((file) => !kind || file.fileKind === kind), [focusList.data, kind]);
-  const organiseLoaded = useMemo(() => ({ count: organiseFiles.length, bytes: organiseFiles.reduce((sum, file) => sum + file.sizeBytes, 0) }), [organiseFiles]);
-  // All types: the full plan's own totals (summing per-type previews can disagree with it). One type: that type's preview.
-  const organiseTotal = kind ? organiseKinds?.get(kind)
-    : focusList.data?.bytes !== undefined ? { count: focusList.data.files, bytes: focusList.data.bytes } : undefined;
-  const organiseFolders = useMemo(() => {
-    const byFolder = new Map<string, { path: string; name: string; kind: FileKind; count: number; bytes: number }>();
-    for (const file of organiseFiles) {
-      const to = focusList.data?.destinations.get(file.id);
-      if (!to) continue;
-      const path = tildeDirRaw(to);
-      const entry = byFolder.get(path) ?? { path, name: path.split(/[\\/]/).pop() || path, kind: file.fileKind, count: 0, bytes: 0 };
-      entry.count++; entry.bytes += file.sizeBytes;
-      byFolder.set(path, entry);
-    }
-    return [...byFolder.values()].sort((a, b) => b.count - a.count);
-  }, [organiseFiles, focusList.data]);
+  useEffect(() => { setPicked(new Map()); }, [focus, kind]);
+  useEffect(() => { setRows(ROWS); }, [focus, kind, query, filters]);
+
   /** When this location has no large files, find indexed locations that do (e.g. Desktop indexed on its own). */
   const known = useKnownScans();
   const [largeElsewhere, setLargeElsewhere] = useState<{ folderId: string; name: string; count: number }[]>([]);
@@ -166,144 +262,56 @@ export function LiveScan() {
   const otherScans = Object.values(known).filter((item) => item.scanId !== scanId).map((item) => `${item.folderId}:${item.scanId}`).join(",");
   useEffect(() => {
     setLargeElsewhere([]);
-    if (!noLargeHere || !otherScans || !hasCommand(state.backend?.ping, "suggestions_list")) return;
+    if (!noLargeHere || !otherScans || !hasCommand(ping, "suggestions_list")) return;
     let active = true;
     const others = Object.values(known).filter((item) => item.scanId !== scanId);
     Promise.all(others.map((item) => api.suggestionsList({ scanId: item.scanId, limit: 1 })
-      .then((page) => ({ folderId: item.folderId, name: item.folderName, count: page.totals.find((t) => t.kind === "large")?.count ?? 0 }))
+      .then((page) => ({ folderId: item.folderId, name: item.folderName, count: page.totals.find((total) => total.kind === "large")?.count ?? 0 }))
       .catch(() => null)))
-      .then((rows) => { if (active) setLargeElsewhere(rows.filter((row): row is { folderId: string; name: string; count: number } => !!row && row.count > 0).sort((a, b) => b.count - a.count)); });
+      .then((found) => { if (active) setLargeElsewhere(found.filter((row): row is { folderId: string; name: string; count: number } => !!row && row.count > 0).sort((a, b) => b.count - a.count)); });
     return () => { active = false; };
-  }, [noLargeHere, otherScans, scanId, state.backend?.ping]);
+  }, [noLargeHere, otherScans, scanId, ping]);
+
   /** Runs the duplicate check for this location in place, then reloads the list. */
-  const [dupCheck, setDupCheck] = useState<{ done: number; total?: number } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkProgress] = useState(() => createCell<number | null>(null));
+  const [checkNote, setCheckNote] = useState<string | null>(null);
   const checkDuplicates = async () => {
-    if (!scanId || dupCheck) return;
-    setDupCheck({ done: 0 });
+    if (!scanId || checking) return;
+    setChecking(true);
+    setCheckNote(null);
+    checkProgress.set(null);
     try {
       const { operationId } = await api.duplicatesFind({ scanId });
       let stop = () => {};
       stop = track(operationId, (event) => {
-        if (event.name === "op://progress") setDupCheck({ done: event.payload.completed, total: event.payload.total });
-        if (event.name === "op://completed") { setDupCheck(null); setListRevision((value) => value + 1); queueMicrotask(() => stop()); }
-      });
-    } catch (e) { setDupCheck(null); setError(errorOf(e)); }
-  };
-  /** Applies the organise plan shown here — only the chosen type when a type is selected. */
-  const applyOrganise = async () => {
-    if (!scanId) return;
-    if (!kind && focusList.data?.planId) { await organise.applyPlan(focusList.data.planId); return; }
-    // Apply the same plan whose numbers are on screen; the backend rejects it (E_PLAN_STALE) if files changed since.
-    const shown = kind ? organiseKinds?.get(kind)?.planId : undefined;
-    if (shown) { await organise.applyPlan(shown); return; }
-    try {
-      const plan = await api.categorizePreview({ scanId, ...(kind ? { kinds: [kind] } : {}) });
-      if (plan.needsReplaceConfirmation) { organise.setError({ code: "E_INVALID_INPUT", message: "Some moves would replace existing files. Set name clashes to “Keep both” in Settings and try again.", retryable: false } as AppError); return; }
-      await organise.applyPlan(plan.planId);
-    } catch (e) { organise.setError(toAppError(e)); }
-  };
-  useEffect(() => {
-    if (!scanId || scan.status === "scanning" || grouped) return;
-    let active = true;
-    setLoading(true);
-    setError(null);
-    api.filesList({
-      scanId, limit: 50, sort, direction: descending ? "desc" : "asc",
-      ...(kind ? { kind } : {}), ...(query ? { query } : {}), ...(cursor ? { cursor } : {}), ...filters,
-      ...(focus === "large" ? { minSize: Math.max(filters.minSize ?? 0, LARGE_FILE_BYTES) } : {}),
-    }).then((page) => {
-      if (!active) return;
-      if (!cursor) setTotal(page.total);
-      setItems(page.items);
-      setNextCursor(page.nextCursor);
-    }).catch((e: unknown) => {
-      if (active) {
-        setItems([]);
-        setNextCursor(undefined);
-        const failure = errorOf(e);
-        if (failure.code === "E_INVALID_INPUT" && cursor) {
-          setCursors([undefined]);
-        } else if (failure.code === "E_NOT_FOUND") {
-          // The backend no longer has this scan: forget it so the scope asks to index the folder again.
-          forgetScan(scanId);
-          update((s) => {
-            if (s.liveScan.summary?.scanId !== scanId) return;
-            s.liveScan.summary = null;
-            s.liveScan.status = "idle";
-          });
-        } else setError(failure);
-      }
-    }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [scanId, scan.status, query, kind, focus, grouped, sort, descending, cursor, filters, update, listRevision]);
-
-  // Duplicate groups and organise moves come from the backend's own detection; search, type, filters and sort narrow what is loaded.
-  const focusGroups = useMemo(() => {
-    if (!grouped || !focusList.data) return [];
-    const needle = query.trim().toLowerCase();
-    const from = filters.modifiedAfter ? Date.parse(filters.modifiedAfter) : undefined;
-    const to = filters.modifiedBefore ? Date.parse(filters.modifiedBefore) : undefined;
-    const matches = (file: FileItem) => {
-      if (needle && !file.name.toLowerCase().includes(needle)) return false;
-      if (kind && file.fileKind !== kind) return false;
-      if (filters.minSize !== undefined && file.sizeBytes < filters.minSize) return false;
-      if (filters.maxSize !== undefined && file.sizeBytes > filters.maxSize) return false;
-      if (from === undefined && to === undefined) return true;
-      const modified = file.modifiedAt ? Date.parse(file.modifiedAt) : NaN;
-      return !Number.isNaN(modified) && (from === undefined || modified >= from) && (to === undefined || modified <= to);
-    };
-    const direction = descending ? -1 : 1;
-    const byName = (a: FileItem, b: FileItem) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) || a.id.localeCompare(b.id);
-    const modified = (file: FileItem) => { const time = file.modifiedAt ? Date.parse(file.modifiedAt) : NaN; return Number.isNaN(time) ? undefined : time; };
-    const destination = (file: FileItem) => focusList.data?.destinations.get(file.id) ?? "";
-    const compare = (a: FileItem, b: FileItem) => {
-      switch (sort) {
-        case "largest": return b.sizeBytes - a.sizeBytes || byName(a, b);
-        case "size": return direction * (a.sizeBytes - b.sizeBytes) || byName(a, b);
-        case "kind": return direction * (a.fileKind.localeCompare(b.fileKind) || destination(a).localeCompare(destination(b))) || byName(a, b);
-        case "modified": {
-          const left = modified(a);
-          const right = modified(b);
-          // Files without a modified time go last in either direction.
-          if (left === undefined || right === undefined) return left === right ? byName(a, b) : left === undefined ? 1 : -1;
-          return direction * (left - right) || byName(a, b);
+        if (event.name === "op://progress") checkProgress.set(event.payload.total ? Math.round((event.payload.completed / event.payload.total) * 100) : null);
+        if (event.name === "op://completed") {
+          setChecking(false);
+          if (event.payload.status !== "completed") setCheckNote(checkEnded(event.payload.status, event.payload.error));
+          setRevision((value) => value + 1);
+          queueMicrotask(() => stop());
         }
-        case "location": return direction * a.path.localeCompare(b.path) || byName(a, b);
-        default: return direction * byName(a, b);
-      }
-    };
-    if (focus === "duplicates") {
-      // A group stays whole (suggested copy first) when any copy matches, so the copies remain identifiable.
-      // "largest" orders groups by the space removing the extra copies frees.
-      return focusList.data.groups.filter((group) => group.files.some(matches))
-        .sort((a, b) => sort === "largest"
-          ? (b.group?.recoverableBytes ?? 0) - (a.group?.recoverableBytes ?? 0) || compare(a.files[0], b.files[0])
-          : compare(a.files[0], b.files[0]));
-    }
-    return focusList.data.groups.map((group) => ({ ...group, files: group.files.filter(matches).sort(compare) }));
-  }, [grouped, focusList.data, focus, query, kind, filters, sort, descending]);
-  const visibleItems = grouped ? focusGroups.flatMap((group) => group.files) : items;
-  const listLoading = grouped ? focusList.loading : loading;
-  const listError = grouped ? focusList.error : error;
-  const narrowed = !!(query || kind || activeFilters.length);
-  const focusCount = !grouped ? total : narrowed ? visibleItems.length : focusList.data?.files;
-  const focusLabel = [focus && FOCUS_LABELS[focus], kind && CATEGORY_LABELS[kind]].filter(Boolean).join(" · ");
-  useEffect(() => { setPicked(new Map()); cleanup.setPlan(null); }, [scanId]);
+      });
+    } catch (e) { setChecking(false); setCheckNote(checkEnded("failed", toAppError(e))); }
+  };
+
+  // Esc drops the ticks, but only here: Settings and other pages use it for themselves.
   useEffect(() => {
-    if (!picked.size) return;
-    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape" && !cleanup.plan) setPicked(new Map()); };
+    if (!picked.size || state.page !== "scan" || planOpen) return;
+    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) setPicked(new Map()); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [picked.size, cleanup.plan]);
+  }, [picked.size, state.page, planOpen]);
 
   /** New folder → the shared scope picker; otherwise rescans the scope's folder. Scan state lives in the scope model. */
-  const start = async (chooseNewFolder = false, rescanId?: string) => {
-    if (busy || scan.status === "scanning") return;
+  const start = async (chooseNewFolder = false) => {
+    if (busy || scanning) return;
     setBusy(true);
     setError(null);
     setStartError(null);
     try {
-      const folderId = rescanId ?? scan.summary?.folderId;
+      const folderId = summary?.folderId;
       retryNewFolder.current = chooseNewFolder || !folderId;
       const failure = retryNewFolder.current ? (await scope.pickFolder()).error : await scope.scan(folderId!, includeHidden);
       if (failure) { setError(failure); setStartError(failure); }
@@ -311,420 +319,234 @@ export function LiveScan() {
       setBusy(false);
     }
   };
-
   useEffect(() => {
     const request = state.shortcutRequest;
     if (!request || state.page !== "scan") return;
-    if (request.action === "searchFiles" && scan.status === "scanning") return;
-    consumeShortcut(request.id);
-    if (request.action === "pickFolder") void start(true);
-    else if (request.action === "searchFiles") (searchRef.current ?? chooseFolderRef.current)?.focus();
-  }, [state.shortcutRequest, state.page, scan.status, consumeShortcut]);
-
-  const cancel = async () => {
-    try {
-      await scope.cancel();
-    } catch (e) {
-      setError(errorOf(e));
+    if (request.action === "searchFiles") {
+      if (scanning) return;
+      // The Duplicates tab has no search of its own; its list among the files does.
+      if (duplicatesTab) { duplicatesAsList.set(true); return; }
+      consumeShortcut(request.id);
+      searchRef.current?.focus();
+    } else {
+      consumeShortcut(request.id);
+      if (request.action === "pickFolder") void start(true);
     }
-  };
+  }, [state.shortcutRequest, state.page, scanning, duplicatesTab, consumeShortcut]);
 
-  const displayPath = (file: FileItem) => {
-    if (state.pathMode === "full") return file.path;
-    if (state.pathMode === "short") {
-      const separator = file.path.includes("\\") ? "\\" : "/";
-      return `…${separator}${file.path.split(/[\\/]/).filter(Boolean).slice(-2).join(separator)}`;
-    }
-    return [scan.summary?.folderName, ...file.location, file.name].filter(Boolean).join(" › ");
+  /** What would happen to the ticked files. Also opened by ⌘Delete; nothing is removed before it is approved. */
+  const previewPicked = () => {
+    if (!scanId || !picked.size || cleanup.busy || (cleanupAction === "archive" && !archiveName.trim())) return;
+    const ids = [...picked.keys()];
+    void cleanup.preview((only) => api.cleanupPreview({ scanId, fileIds: only ?? ids, action: cleanupAction, ...(cleanupAction === "archive" ? { archiveName: archiveName.trim() } : {}) }));
   };
-  const showError = error ?? scan.error;
-  const percentage = scan.progress?.total
-    ? Math.min(100, (scan.progress.filesScanned / scan.progress.total) * 100)
-    : undefined;
-  const scanning = scan.status === "scanning";
-  const summary = scan.summary;
+  useRemoveShortcut(previewPicked, state.page === "scan" && !duplicatesTab && !planOpen && hasCommand(ping, "cleanup_preview"));
+
   const fileManager = state.backend?.capabilities.fileManagerLabel ?? "file manager";
+  const place = summary?.folderName;
+  const showError = error ?? scan.error;
   const togglePick = (file: FileItem, on: boolean) => setPicked((previous) => { const next = new Map(previous); if (on) next.set(file.id, file); else next.delete(file.id); return next; });
-  const openInfo = (file: FileItem, button: HTMLButtonElement) => { infoButtonRef.current = button; api.filesGetMetadata({ id: file.id }).then(setDetail).catch((e: unknown) => setError(errorOf(e))); };
-  const allShown = visibleItems.length > 0 && visibleItems.every((file) => picked.has(file.id));
-  const someShown = visibleItems.some((file) => picked.has(file.id));
-  const selectShown = (on: boolean) => setPicked((previous) => { const next = new Map(previous); visibleItems.forEach((file) => { if (on) next.set(file.id, file); else next.delete(file.id); }); return next; });
-  const preview = (file: FileItem) => <FilePreview load={loadThumbnail} file={{ id: file.id, name: file.name, kind: file.fileKind, size: file.sizeBytes,
-    path: displayPath(file), modifiedAt: file.modifiedAt, placeholder: file.isPlaceholder, symlink: file.isSymlink,
-    thumbnailId: ["image", "video", "document"].includes(file.fileKind) && !file.isPlaceholder && !file.isSymlink ? file.id : undefined }} />;
-  const flagsOf = (file: FileItem, extra?: ReactNode) => <>
-    {extra}
-    {focus !== "large" && file.sizeBytes >= LARGE_FILE_BYTES && <span className="chip err">Large</span>}
-    {file.isPlaceholder && <span className="chip mute">Cloud file</span>}
-    {file.isSymlink && <span className="chip mute">Link</span>}
-  </>;
-  const detailsOf = (file: FileItem) => <div className="scn-file-details">
-    <DupDetails rows={[["Location", displayPath(file), "path"], ["Modified", fileDate(file.modifiedAt)], ["Kind", fileType(file.name)],
-      ...(file.isPlaceholder ? [["Storage", "Cloud file, not downloaded"] as [string, string]] : []),
-      ...(file.isSymlink ? [["Link", "Symbolic link"] as [string, string]] : [])]} />
-    <div className="scn-file-actions">
-      <button type="button" className="btn sm" onClick={(event) => openInfo(file, event.currentTarget)}><Info size={12} aria-hidden="true" /> More info</button>
-      <button type="button" className="btn sm" onClick={() => { api.filesReveal({ id: file.id }).catch((e: unknown) => setError(errorOf(e))); }}><FolderOpen size={12} aria-hidden="true" /> Show in {fileManager}</button>
-    </div>
-  </div>;
-  const fileRows = (files: FileItem[], describe?: (file: FileItem) => ReactNode, withHead = true) => viewSize === "large" ? (
-    <DupItemList size="large">
-      {files.map((file) => <DupItem key={file.id} name={file.name} selectLabel={`Select ${file.name}`} selected={picked.has(file.id)} disabled={!!cleanup.operationId}
-        onSelect={(on) => togglePick(file, on)} status={<span className="scn-flags">{flagsOf(file, describe?.(file))}</span>}
-        sub={<span title={file.path}>{tildeDir(file.path)}</span>} preview={preview(file)}
-        size={fmt(file.sizeBytes)} date={file.modifiedAt ? fileDate(file.modifiedAt) : undefined} details={detailsOf(file)} />)}
-    </DupItemList>
-  ) : (
-    <div className={`scn-table scn-${viewSize}`} role="table" aria-label="Files">
-      {withHead && <div className="scn-tr scn-th" role="row">
-        <span role="columnheader" className="scn-td-check">
-          <input type="checkbox" aria-label={grouped ? "Select every file shown" : "Select every file on this page"} checked={allShown} disabled={!visibleItems.length}
-            ref={(input) => { if (input) input.indeterminate = someShown && !allShown; }} onChange={(e) => selectShown(e.target.checked)} />
-        </span>
-        <span role="columnheader">Name</span><span role="columnheader" className="scn-td-loc">Location</span>
-        <span role="columnheader" className="scn-td-size">Size</span><span role="columnheader" className="scn-td-date">Modified</span>
-        <span role="columnheader" className="scn-td-flags">{focus === "organise" ? "Moves to" : "Flags"}</span><span role="columnheader" aria-label="Details" />
+  /** One copy of a file always stays: the last one left can't be ticked. */
+  const lastCopy = (group: DuplicateGroup, file: FileItem) => !picked.has(file.id) && group.files.filter((copy) => picked.has(copy.id)).length >= group.fileCount - 1;
+  const selectShown = () => {
+    const keep = new Set(focus === "duplicates" ? shownGroups.map((group) => group.suggestedKeepId) : []);
+    setPicked((previous) => {
+      const next = new Map(previous);
+      keep.forEach((id) => next.delete(id));
+      visible.forEach((file) => { if (!keep.has(file.id)) next.set(file.id, file); });
+      return next;
+    });
+  };
+  const row = (file: FileItem, note: string, group?: DuplicateGroup) => <FileRow key={file.id} file={file} note={note} selected={picked.has(file.id)}
+    locked={!!group && lastCopy(group, file)} onSelect={(on) => togglePick(file, on)} load={loadThumbnail} fileManager={fileManager} onError={setError} />;
+  const noteOf = (file: FileItem) => [
+    file.sizeBytes >= LARGE_FILE_BYTES && "Large",
+    counts.organiseIds && (counts.organiseIds.has(file.id) ? "To organize" : `In ${file.location[file.location.length - 1] ?? place}`),
+    !counts.organiseIds && tilde(folderOf(file.path)),
+    file.isPlaceholder && "In the cloud", file.isSymlink && "Link",
+  ].filter(Boolean).join(", ");
+
+  const main = <>
+    {showError && <div className="scn-note err" role="alert">
+      <XCircle size={16} aria-hidden="true" />
+      <span>{showError.code === "E_INTERNAL" ? "Something unexpected went wrong." : showError.message}{showError.code === "E_PERMISSION_DENIED" && " Check folder permissions in your system settings."}</span>
+      {showError.retryable && (showError === startError || showError === scan.error) && <button className="btn sm" disabled={busy || scanning} onClick={() => { void start(retryNewFolder.current); }}>Try Again</button>}
+    </div>}
+    {scanning ? <ScanLine onCancel={() => { scope.cancel().catch((e: unknown) => setError(toAppError(e))); }} /> : summary && <p className="org-sub">
+      {many(summary.filesScanned)} in {place}{counts.organise !== undefined && (counts.organise ? `, ${counts.organise.toLocaleString()} to organize` : ", all in their folders")}</p>}
+    {!scanning && summary && <>
+      {stale && <div className="scn-note warn" role="status"><span>{staleScanMessages(summary.changedSinceScan, changedFolder === summary.folderId).scan}</span>
+        <button className="btn sm" disabled={busy} onClick={() => { void start(); }}>Rescan</button></div>}
+      {summary.skippedProtectedCount > 0 && <div className="scn-note" role="status"><span>
+        {summary.skippedProtected.some((path) => path.reason === "cloud") && "Cloud folders were skipped, so nothing is downloaded. "}
+        {summary.skippedProtected.some((path) => path.reason === "tcc" || path.reason === "permission") && "Some protected folders need access and weren’t scanned. "}
+        {summary.skippedProtected.some((path) => path.reason === "unavailable") && "Some folders were unavailable and weren’t scanned. "}</span></div>}
+      {scan.status === "cancelled" && <div className="scn-note" role="status"><span>Scan stopped. These are the results from before.</span></div>}
+      {scan.status === "failed" && !scan.error && <div className="scn-note err" role="alert"><span>The scan failed. These are the results from before.</span></div>}
+      <PlanStatus flow={organise} />
+      <PlanStatus flow={cleanup} />
+
+      <div className="scn-chips" role="group" aria-label="Show">
+        <button type="button" className={cx("scn-chip", !focus && "on")} aria-pressed={!focus} onClick={() => patchFilter({ focus: undefined, kind: undefined })}>
+          All files<span className="scn-chip-n">{summary.filesScanned.toLocaleString()}</span></button>
+        {PILLS.map(([value, label]) => {
+          const count = value === "organise" ? counts.organise : value === "duplicates" ? counts.duplicateFiles : counts.large;
+          return <button key={value} type="button" className={cx("scn-chip", focus === value && "on")} aria-pressed={focus === value} onClick={() => {
+            duplicatesAsList.set(value === "duplicates" && focus !== value);
+            setScanFilter(focus === value ? { ...scanFilter, focus: undefined } : sort === "name" && !descending ? withContextSort({ ...scanFilter, focus: value, sort: undefined }) : { ...scanFilter, focus: value });
+          }}>{label}{count !== undefined && <span className="scn-chip-n">{count.toLocaleString()}</span>}</button>;
+        })}
+      </div>
+
+      <section className="org-tools" aria-label="Search and filter">
+        <label className="scn-search"><Search size={18} aria-hidden="true" />
+          <input ref={searchRef} type="search" aria-label="Search files" placeholder="Search files" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+        <label className="org-pop"><select id="scn-sort" aria-label="Sort by" value={`${sort}:${descending ? "desc" : "asc"}`} onChange={(e) => {
+          const [key, direction] = e.target.value.split(":");
+          patchFilter({ sort: key as FileSortKey, descending: direction === "desc" });
+        }}>{SORTS.map(([value, label]) => <option key={value} value={value}>{value === "largest:asc" && focus === "duplicates" ? "Most to free" : label}</option>)}
+          {!SORTS.some(([value]) => value === `${sort}:${descending ? "desc" : "asc"}`) && <option value={`${sort}:${descending ? "desc" : "asc"}`}>{`${sort[0].toUpperCase()}${sort.slice(1)}, reversed`}</option>}
+        </select><ChevronsUpDown size={16} aria-hidden="true" /></label>
+        <button type="button" className={cx("org-pill-btn", filtersOpen && "on")} aria-expanded={filtersOpen} aria-controls="scn-opts" onClick={() => setFiltersOpen(!filtersOpen)}>
+          {filtersOpen ? "Hide" : "Filter"}{activeFilters.length > 0 && ` ${activeFilters.length}`}</button>
+      </section>
+      {!filtersOpen && activeFilters.length > 0 && <div className="scn-results">
+        {activeFilters.map((filter) => <button type="button" key={filter.key} className="org-chip" onClick={filter.clear} aria-label={`Remove filter ${filter.label}`}>{filter.label} <X size={14} aria-hidden="true" /></button>)}
       </div>}
-      {files.map((file) => <ScanRow key={file.id} file={file} selected={picked.has(file.id)} disabled={!!cleanup.operationId}
-        onSelect={(on) => togglePick(file, on)} preview={preview(file)} location={tildeDir(file.path)}
-        flags={flagsOf(file, describe?.(file))} details={detailsOf(file)} />)}
-    </div>
-  );
-  const status: { tone: DupTone; label: string } = scanning ? { tone: "info", label: "Scanning" }
-    : scan.status === "failed" ? { tone: "err", label: "Last scan failed" }
-    : scan.status === "cancelled" ? { tone: "warn", label: "Scan cancelled" }
-    : stale ? { tone: "warn", label: staleScanMessages(scan.summary?.changedSinceScan, changedFolder === scanFolderId).status } : { tone: "ok", label: "Up to date" };
-  const focusCounts: Record<OrganizeFocus, number | undefined> = { organise: counts.organise, duplicates: counts.duplicateFiles, large: counts.large };
-  const sizeFilters = activeFilters.filter((filter) => filter.key === "min" || filter.key === "max").length;
-  const dateFilters = activeFilters.length - sizeFilters;
-  return (
-    <div className="scn-page">
-      {showError && (
-        <div className="scn-note err" role="alert">
-          <XCircle size={14} aria-hidden="true" />
-          <span><b>{showError.code === "E_INTERNAL" ? "Something unexpected went wrong." : showError.message}</b>
-            {showError.code === "E_PERMISSION_DENIED" && " Check folder permissions in your system settings."}
-            <span className="scn-code">{showError.code}</span></span>
-          {showError.retryable && (showError === startError || showError === scan.error) && <button className="btn sm" disabled={busy || scanning} onClick={() => { void start(retryNewFolder.current); }}>Try again</button>}
+
+      <div className="org-list">
+        {filtersOpen && <section id="scn-opts" className="scn-opts" aria-label="Filters">
+          <h2 className="org-section">Filters</h2>
+          <label className="org-field"><b>Type</b><span className="org-pop"><select id="scn-type" value={kind} onChange={(e) => patchFilter({ kind: (e.target.value as FileKind) || undefined })}>
+            <option value="">All types</option>
+            {KINDS.map((value) => { const count = typeCount(value); return <option key={value} value={value}>{CATEGORY_LABELS[value]}{count !== undefined ? ` (${count.toLocaleString()})` : ""}</option>; })}
+          </select><ChevronsUpDown size={16} aria-hidden="true" /></span></label>
+          <label className="org-field"><b>At least</b><input type="number" min={0} aria-label="Minimum size in MB" placeholder="MB" value={minMb} onChange={(e) => setMinMb(e.target.value)} /></label>
+          <label className="org-field"><b>At most</b><input type="number" min={0} aria-label="Maximum size in MB" placeholder="MB" value={maxMb} onChange={(e) => setMaxMb(e.target.value)} /></label>
+          <label className="org-field"><b>Changed after</b><input type="date" aria-label="Modified after" value={after} onChange={(e) => setAfter(e.target.value)} /></label>
+          <label className="org-field"><b>Changed before</b><input type="date" aria-label="Modified before" value={before} onChange={(e) => setBefore(e.target.value)} /></label>
+          <div className="org-field"><b id="org-hidden">Include hidden files<span>From the next scan on</span></b>
+            <button type="button" className={cx("toggle", includeHidden && "on")} role="switch" aria-checked={includeHidden} aria-labelledby="org-hidden" onClick={() => setIncludeHidden(!includeHidden)} /></div>
+          {activeFilters.length > 0 && <button type="button" className="org-link" onClick={() => { clearFilters(); patchFilter({ kind: undefined }); }}>Clear Filters</button>}
+          <h2 className="org-section">Files</h2>
+        </section>}
+        {checkNote && focus === "duplicates" && <div className="scn-note err" role="alert"><span>{checkNote}</span><button className="btn sm" disabled={checking} onClick={() => { void checkDuplicates(); }}>Check Again</button></div>}
+        {list.error && !isAllProtected(list.error) && !missing && <div className="scn-note err" role="alert"><XCircle size={16} aria-hidden="true" /><span>{list.error.code === "E_INTERNAL" ? "Something unexpected went wrong." : list.error.message}</span><button className="btn sm" onClick={list.reload}>Try Again</button></div>}
+        {loading ? <div className="scn-skeletons" aria-label="Loading files" role="status">{Array.from({ length: 6 }, (_, index) => <i key={index} />)}</div>
+          : isAllProtected(todo.error) && inTodo ? <div className="scn-empty"><ProtectedNotice className="" /></div>
+          : list.error ? null : !visible.length ? <div className="scn-empty">
+            {narrowed || kind
+              ? <><b>{query && activeFilters.length === 0 ? `No files named “${query}”` : "No files match"}</b>
+                {focus === "duplicates" && duplicates.page?.next && <><p>Only the copies loaded so far were searched.</p><ShowMore label="Show More Groups" busy={duplicates.loadingMore} onClick={duplicates.more} /></>}
+                <button className="btn sm" onClick={() => { setQuery(""); clearFilters(); patchFilter({ kind: undefined }); }}>Clear Search and Filters</button></>
+              : focus === "large" ? <><b>No large files</b><p>Nothing in this folder is over {fmt(LARGE_FILE_BYTES)}.</p>
+                {largeElsewhere.slice(0, 3).map((item) => <button key={item.folderId} type="button" className="btn sm" onClick={() => scope.showLocation(item.folderId)}>Show {item.count.toLocaleString()} in {item.name}</button>)}</>
+              : focus === "duplicates" ? <><b>No duplicate files</b><p>{counts.duplicateGroups === undefined ? "This folder hasn’t been checked for copies yet." : "Every file is one of a kind."}</p>
+                <button className="btn sm" disabled={checking} onClick={() => { void checkDuplicates(); }}>{checking ? <CheckPercent cell={checkProgress} /> : counts.duplicateGroups === undefined ? "Check for Duplicates" : "Check Again"}</button></>
+              : inTodo ? <><b>Nothing to organize</b><p>Every file is already in its folder.</p></>
+              : <><b>This folder has no files</b><p>Choose another folder to see its files.</p></>}
+          </div> : focus === "duplicates" ? <>
+            {shownGroups.map((group) => <section key={group.groupId} className="scn-group" aria-label={`${group.fileCount} copies of ${group.files[0].name}`}>
+              <h2 className="org-section">{group.fileCount.toLocaleString()} copies<span>{fmt(group.sizeBytes)} each</span></h2>
+              <ul className="scn-rows">{group.files.map((file) => row(file, `${file.id === group.suggestedKeepId ? "Keep" : "Duplicate"}, in ${file.location[file.location.length - 1] ?? place}`, group))}</ul>
+            </section>)}
+            {duplicates.page?.next && <ShowMore label="Show More Groups" busy={duplicates.loadingMore} onClick={duplicates.more} />}
+          </> : inTodo ? <>
+            <ul className="scn-rows">{shownTodo.slice(0, rows).map((item) => row(item.file, changes(item.action) ? `Moves to ${item.to}` : `Stays, ${item.to} already has this name`))}</ul>
+            {(narrowed ? shownTodo.length : todo.plan?.actionCount ?? 0) > visible.length && <ShowMore label="Show More Files" busy={rows > visible.length && !todo.complete} onClick={() => setRows(rows + 200)} />}
+          </> : <>
+            <ul className="scn-rows">{visible.map((file) => row(file, noteOf(file)))}</ul>
+            {files.page?.next && <ShowMore label="Show More Files" busy={files.loadingMore} onClick={files.more} />}
+          </>}
+      </div>
+
+      {picked.size === 0 ? <div className="org-foot" role="region" aria-label="Organize">
+        <div className="org-btns">
+          {!inTodo && (focus || kind || narrowed) ? <button type="button" className="btn pri" disabled={!counts.organise} onClick={showTodo}>{counts.organise === 0 ? "All Sorted" : "Show Files to Organize"}</button>
+            : !exact ? <button type="button" className="btn" title="FilePorter can’t tell exactly which files match" onClick={() => { setQuery(""); clearFilters(); }}>
+              {query && Object.keys(filters).length ? "Clear Search and Filters to Organize" : query ? "Clear Search to Organize" : "Clear Filters to Organize"}</button>
+            : <button type="button" className="btn pri" disabled={!movable || organise.busy} onClick={openPlan}>
+              {organise.busy ? "Opening the Preview…" : movable === undefined ? (list.error ? "Nothing to Organize" : "Counting…") : movable ? `Organize ${movable.toLocaleString()} ${movable === 1 ? "File" : "Files"}…`
+                : counts.organise === 0 ? "All Sorted" : "Nothing to Organize"}</button>}
         </div>
-      )}
-
-      {/* Folder bar: folder, scan status, then find / sort / view / rescan */}
-      {(summary || scanning) ? <section className="scn-bar" aria-label="Folder and scan status">
-        {scanning ? <div className="scn-bar-status scanning">
-          <span className="spin" aria-hidden="true" />
-          <span><b>Scanning{summary ? "" : "…"}</b> {(scan.progress?.filesScanned ?? 0).toLocaleString()} files · {(scan.progress?.foldersScanned ?? 0).toLocaleString()} folders so far</span>
-          <div className={`scn-progress${percentage === undefined ? " indeterminate" : ""}`} role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage === undefined ? undefined : Math.round(percentage)}>
-            <i style={percentage === undefined ? undefined : { width: `${percentage}%` }} />
-          </div>
-        </div> : <>
-          <span className="scn-bar-status">
-            {summary && <>Scanned {agoText(summary.finishedAt)} · {summary.filesScanned.toLocaleString()} files · {fmt(summary.totalBytes)}</>}
-            {status.tone !== "ok" && <StatusMark tone={status.tone}>{status.label}</StatusMark>}
-          </span>
-        </>}
-        <span className="flex-1" />
-        {!scanning && summary && <>
-          <label className="scn-search">
-            <Search size={14} aria-hidden="true" />
-            <input ref={searchRef} type="search" aria-label="Search files" placeholder="Search files…" value={query} onChange={(e) => { setQuery(e.target.value); setCursors([undefined]); }} />
-          </label>
-          <div className="scn-sort">
-            <label className="dup-select" htmlFor="scn-sort">
-              <span>Sort</span>
-              <select id="scn-sort" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as FileSortKey)}>
-                {([["name", "Name"], ["kind", "Type"], ["size", "Size"], ["modified", "Date modified"], ["location", "Location"], ["largest", focus === "duplicates" ? "Most space to free" : "Largest first"]] as const).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-              <ChevronDown size={12} aria-hidden="true" />
-            </label>
-            <button type="button" className="dup-ctl scn-dir" disabled={sort === "largest"} aria-label={descending ? "Sorted descending; switch to ascending" : "Sorted ascending; switch to descending"} title={descending ? "Descending" : "Ascending"}
-              onClick={() => setDescending(!descending)}>
-              {descending ? <ArrowDownWideNarrow size={14} aria-hidden="true" /> : <ArrowUpNarrowWide size={14} aria-hidden="true" />}
-            </button>
-          </div>
-          <button type="button" className={cx("dup-ctl", filtersOpen && "on")} aria-expanded={filtersOpen} aria-controls="org-filters" aria-label="More filters" title="More filters" onClick={() => setFiltersOpen(!filtersOpen)}>
-            <SlidersHorizontal size={13} aria-hidden="true" /> Filters{activeFilters.length > 0 && <span className="dup-count">{activeFilters.length}</span>}
-          </button>
-          <FileViewSelector size={viewSize} onChange={setViewSize} />
-        </>}
-        {scanning ? <button className="btn sm" onClick={() => { void cancel(); }}>Cancel scan</button> : <>
-          {summary && <button type="button" className="btn sm scn-rescan" disabled={busy} title={`Rescan ${summary.folderName}`}
-            onClick={() => { void start(false, summary.folderId); }}>
-            <RefreshCw size={12} aria-hidden="true" /> Rescan</button>}
-        </>}
-      </section> : null}
-      {!scanning && summary && stale && <div className="scn-note warn" role="status"><i className="scn-dot" aria-hidden="true" /><span>{staleScanMessages(summary.changedSinceScan, changedFolder === summary.folderId).scan}</span>
-        <button className="btn sm" disabled={busy} onClick={() => { void start(false, summary.folderId); }}>Rescan</button></div>}
-      {!scanning && summary && summary.skippedProtectedCount > 0 && <div className="scn-note warn" role="status">
-        <Info size={14} aria-hidden="true" />
-        <span>
-          {summary.skippedProtected.some((path) => path.reason === "cloud") && <>Cloud storage locations were skipped so online-only files aren’t downloaded. </>}
-          {summary.skippedProtected.some((path) => path.reason === "tcc" || path.reason === "permission") && <>Some protected folders need access and weren’t scanned. </>}
-          {summary.skippedProtected.some((path) => path.reason === "unavailable") && <>Some folders were unavailable and weren’t scanned. </>}
-          {summary.skippedProtectedCount > summary.skippedProtected.length && "Additional skipped locations aren’t listed here."}
-        </span>
+        <p className="org-fact">Scanned {agoText(summary.finishedAt)}. <button type="button" className="org-link" disabled={busy} onClick={() => { void start(); }}>Rescan</button></p>
+      </div> : <div className="org-foot" role="region" aria-label="Selected files">
+        <div className="org-selline"><b>{many(picked.size)}, {fmt([...picked.values()].reduce((sum, file) => sum + file.sizeBytes, 0))}</b>
+          {hasCommand(ping, "cleanup_preview") && <><span>, to</span>
+            <label className="org-pop"><select id="scn-action" aria-label="Action for selected files" value={cleanupAction} onChange={(e) => setCleanupAction(e.target.value as CleanupAction)}>
+              <option value="trash">{state.backend?.capabilities.trashLabel ?? "Trash"}</option><option value="moveToFolder">Review folder</option><option value="archive">Zip archive</option>
+            </select><ChevronsUpDown size={16} aria-hidden="true" /></label>
+            {cleanupAction === "archive" && <input type="text" aria-label="Archive name" placeholder="Archive name" value={archiveName} onChange={(e) => setArchiveName(e.target.value)} />}</>}
+        </div>
+        <div className="org-btns">
+          {hasCommand(ping, "cleanup_preview") && <button className="btn pri" disabled={cleanup.busy || (cleanupAction === "archive" && !archiveName.trim())} onClick={previewPicked}>Preview…</button>}
+          <button className="btn" onClick={() => setPicked(new Map())}>Clear</button>
+        </div>
+        <p className="org-fact"><button type="button" className="org-link" onClick={selectShown}>{focus === "duplicates" ? "Select Every Extra Copy" : "Select Every File Shown"}</button></p>
       </div>}
-      {scan.status === "cancelled" && <div className="scn-note" role="status"><span>Scan cancelled. Your previous results are still shown.</span></div>}
-      {scan.status === "failed" && !scan.error && <div className="scn-note err" role="alert"><XCircle size={14} aria-hidden="true" /><span>The scan failed. Check the application logs, then try again.</span></div>}
+    </>}
+  </>;
 
-      {!scanning && summary && (
-        <>
-          <div className={cx("dup-reveal scn-filters-wrap", filtersOpen && "open")} inert={!filtersOpen}><div>
-            <div id="org-filters" className="scn-filters" role="group" aria-label="More filters">
-              <fieldset>
-                <legend>File size{sizeFilters > 0 && <i className="scn-dot on" aria-hidden="true" />}</legend>
-                <label>At least <span className="org-unit"><input type="number" min={0} aria-label="Minimum size in MB" placeholder="0" value={minMb} onChange={(e) => { setMinMb(e.target.value); setCursors([undefined]); }} />MB</span></label>
-                <label>At most <span className="org-unit"><input type="number" min={0} aria-label="Maximum size in MB" placeholder="Any" value={maxMb} onChange={(e) => { setMaxMb(e.target.value); setCursors([undefined]); }} />MB</span></label>
-              </fieldset>
-              <fieldset>
-                <legend>Date modified{dateFilters > 0 && <i className="scn-dot on" aria-hidden="true" />}</legend>
-                <label>After <input type="date" aria-label="Modified after" value={after} onChange={(e) => { setAfter(e.target.value); setCursors([undefined]); }} /></label>
-                <label>Before <input type="date" aria-label="Modified before" value={before} onChange={(e) => { setBefore(e.target.value); setCursors([undefined]); }} /></label>
-              </fieldset>
-              <fieldset>
-                <legend>Next rescan</legend>
-                <label><input type="checkbox" checked={includeHidden} onChange={(e) => setIncludeHidden(e.target.checked)} /> Include hidden files</label>
-              </fieldset>
-              <div className="scn-filter-actions">
-                <button type="button" className="dup-act" disabled={!activeFilters.length} onClick={clearFilters}>Reset</button>
-                <button type="button" className="btn sm" onClick={() => setFiltersOpen(false)}>Done</button>
-              </div>
-            </div>
-          </div></div>
-
-          {/* Categories: one row of chips; focus chips and type chips combine, All files clears both. */}
-          <div className="scn-chips" role="group" aria-label="Show">
-            <button type="button" className={cx("scn-chip", !focus && !kind && "on")} aria-pressed={!focus && !kind} onClick={() => { clearContext(); setCursors([undefined]); }}>
-              All files<span className="scn-chip-n">{summary.filesScanned.toLocaleString()}</span></button>
-            {(["organise", "duplicates", "large"] as const).map((value) => <button key={value} type="button" className={cx("scn-chip", focus === value && "on")} aria-pressed={focus === value}
-              onClick={() => { setScanFilter(focus === value ? { ...scanFilter, focus: undefined } : sort === "name" && !descending ? withContextSort({ ...scanFilter, focus: value, sort: undefined }) : { ...scanFilter, focus: value }); setCursors([undefined]); }}>
-              {value === "organise" ? "To organise" : value === "duplicates" ? "Duplicates" : "Large"}
-              {focusCounts[value] !== undefined && <span className="scn-chip-n">{focusCounts[value]!.toLocaleString()}</span>}</button>)}
-            <label className={cx("dup-select scn-type", kind && "on")} htmlFor="scn-type">
-              {kind && <i className="scn-chip-dot" style={{ background: KIND_COLORS[kind] }} aria-hidden="true" />}
-              <span>Type</span>
-              <select id="scn-type" value={kind} onChange={(e) => { setKind(e.target.value as FileKind | ""); setCursors([undefined]); }}>
-                <option value="">All types</option>
-                {(["document", "image", "video", "audio", "archive", "code", "other"] as const).map((value) => {
-                  const count = typeCount(value);
-                  return <option key={value} value={value}>{CATEGORY_LABELS[value]}{count !== undefined ? ` (${count.toLocaleString()})` : ""}</option>;
-                })}
-              </select>
-              <ChevronDown size={12} aria-hidden="true" />
-            </label>
-          </div>
-
-          {/* Context from Overview and other pages */}
-          {focus && <div key={focusLabel} className="scn-context" role="status">
-            <span className="scn-context-icon" aria-hidden="true">{focus === "large" ? <HardDrive size={15} /> : focus === "duplicates" ? <Copy size={15} /> : focus === "organise" ? <FolderInput size={15} /> : <Filter size={15} />}</span>
-            <div className="scn-context-text">
-              <b>{focus === "organise" ? "Files needing organisation" : focusLabel}{focus && kind ? ` · ${CATEGORY_LABELS[kind]}` : ""}</b>
-              {focus === "organise" && organiseFolders.length > 0 && !listLoading ? <span className="org-into" title="Files keep their names. If a name is taken, both copies are kept. Undo any time from History & Undo.">
-                {organiseTotal ? <>{organiseTotal.count.toLocaleString()} {organiseTotal.count === 1 ? "file" : "files"} · {fmt(organiseTotal.bytes)}</> : <>{organiseLoaded.count.toLocaleString()}{focusList.data?.next ? "+" : ""} {organiseLoaded.count === 1 ? "file" : "files"} · {fmt(organiseLoaded.bytes)}</>}<span className="org-into-arrow" aria-label="move to">→</span>
-                {organiseFolders.map((folder) => <span key={folder.path} className="org-into-folder"><i style={{ background: KIND_COLORS[folder.kind] }} aria-hidden="true" />{organiseRoot && organiseRoot !== "~" ? `${organiseRoot}/` : "~/"}{folder.name}</span>)}
-              </span> :
-              <span>{listLoading ? "Updating…" : listError || focusCount === undefined ? "" :
-                focus === "organise" && !narrowed ? `${focusCount.toLocaleString()} ${focusCount === 1 ? "file" : "files"} could be sorted into category folders.`
-                : focus === "large" ? `${focusCount.toLocaleString()} ${focusCount === 1 ? "file is" : "files are"} over ${fmt(LARGE_FILE_BYTES)}.`
-                : `Showing ${focusCount.toLocaleString()} matching ${focusCount === 1 ? "file" : "files"}${focus === "duplicates" && !narrowed && focusList.data ? ` in ${focusList.data.groupCount.toLocaleString()} ${focusList.data.groupCount === 1 ? "group" : "groups"}` : ""}${grouped && narrowed && focusList.data?.next ? " among those loaded" : ""}.`}</span>}
-            </div>
-            {focus === "organise" && !!focusCount && !organise.operationId && (confirmOrganise
-              ? <span className="row scn-confirm"><span>Move {kind ? `${(organiseKinds?.get(kind)?.count ?? focusCount).toLocaleString()} ${CATEGORY_LABELS[kind].toLowerCase()}` : `${focusCount.toLocaleString()} files`}?</span>
-                <button type="button" className="btn sm pri" disabled={organise.busy} onClick={() => { void applyOrganise(); }}>{organise.busy ? "Starting…" : "Move files"}</button>
-                <button type="button" className="btn sm" onClick={() => setConfirmOrganise(false)}>Cancel</button></span>
-              : <button type="button" className="btn sm pri" onClick={() => setConfirmOrganise(true)}>Apply changes</button>)}
-            <button type="button" className="dup-act" onClick={clearContext}><X size={12} aria-hidden="true" /> Clear filter</button>
-          </div>}
-          <PlanStatus flow={organise} runningLabel="Organising" />
-
-          {/* 3. File browser */}
-          {(activeFilters.length > 0 || (viewSize === "large" && visibleItems.length > 0 && !listLoading)) && <div className="scn-results">
-            {viewSize === "large" && !listLoading && visibleItems.length > 0 && <label className="scn-select-all"><input type="checkbox" checked={allShown}
-              ref={(input) => { if (input) input.indeterminate = someShown && !allShown; }} onChange={(e) => selectShown(e.target.checked)} /> Select all</label>}
-            {activeFilters.map((filter) => <button type="button" key={filter.key} className="org-chip" onClick={filter.clear} aria-label={`Remove filter ${filter.label}`}>{filter.label} <X size={11} aria-hidden="true" /></button>)}
-            {activeFilters.length > 0 && <button type="button" className="dup-act" onClick={clearFilters}>Clear all</button>}
-          </div>}
-          <PlanStatus flow={cleanup} runningLabel={cleanupAction === "archive" ? "Archiving" : "Cleaning up"} />
-          <PlanCard flow={cleanup} />
-          {grouped && listError && <div className="scn-note err" role="alert"><XCircle size={14} aria-hidden="true" /><span>{listError.message}</span>{listError.retryable !== false && <button className="btn sm" onClick={focusList.reload}>Try again</button>}</div>}
-          {listLoading ? <div className={`dupi-list dupi-${viewSize} scn-skeletons`} aria-label="Loading files" role="status">
-            {Array.from({ length: viewSize === "small" ? 10 : 8 }, (_, index) => <div key={index} className="dupi scn-skeleton"><span className="dupi-main"><span className="dupi-thumb" /><span className="dupi-text"><span /><span /></span></span></div>)}
-          </div> : listError ? null : visibleItems.length === 0 ? (
-            <div className="scn-empty">
-              <Search size={20} strokeWidth={1.6} aria-hidden="true" />
-              {narrowed
-                ? <><b>{query && !kind && !activeFilters.length ? `No files named “${query}”` : "No files match"}</b><p>Try a different name, file type or filter.</p><button className="btn sm" onClick={() => { setQuery(""); setKind(""); clearFilters(); }}>Clear search and filters</button></>
-                : focus === "large" ? <><b>No large files</b><p>Nothing in this folder is over {fmt(LARGE_FILE_BYTES)}.</p>
-                  {largeElsewhere.length > 0 && <span className="row scn-elsewhere">{largeElsewhere.slice(0, 3).map((item) => <button key={item.folderId} type="button" className="btn sm pri" onClick={() => scope.showLocation(item.folderId)}>{item.count.toLocaleString()} in {item.name} · Show</button>)}</span>}
-                  {largeElsewhere.length > 0 && <p className="small muted">macOS can keep FilePorter out of Desktop, Documents and Pictures inside your home folder. Allow Full Disk Access in System Settings → Privacy &amp; Security, then rescan.</p>}
-                  <button className="btn sm" onClick={clearContext}>Show all files</button></>
-                : focus === "duplicates" ? <><b>No duplicate files</b><p>Check this folder for identical copies, or show all files.</p><span className="row"><button className="btn sm pri" disabled={!!dupCheck} onClick={() => { void checkDuplicates(); }}>{dupCheck ? `Checking${dupCheck.total ? ` ${Math.round((dupCheck.done / dupCheck.total) * 100)}%` : ""}…` : "Check for duplicates"}</button><button className="btn sm" onClick={clearContext}>Show all files</button></span></>
-                : focus === "organise" ? <><b>Nothing to organise</b><p>Every file is already in its category folder.</p><button className="btn sm" onClick={clearContext}>Show all files</button></>
-                : <><b>This folder has no files</b><p>Choose another folder to browse its files.</p></>}
-            </div>
-          ) : grouped ? (
-            <div className="org-groups">
-              {focusGroups.map((group, groupIndex) => group.group ? <section key={group.id} className="scn-group" aria-label={`${group.group.fileCount} identical copies of ${group.files[0]?.name ?? "a file"}`}>
-                <header className="scn-group-head">
-                  <b>{group.group.fileCount.toLocaleString()} copies</b>
-                  <span>{fmt(group.group.sizeBytes)} each · {fmt(group.group.recoverableBytes)} reclaimable</span>
-                  <span className="org-group-reason" title={group.group.reason}>{group.group.reason}</span>
-                </header>
-                {fileRows(group.files, (file) => file.id === group.group?.suggestedKeepId ? <span className="chip ok">Keep</span> : <span className="chip err">Duplicate</span>, groupIndex === 0)}
-              </section> : <div key={group.id} className="scn-list">{fileRows(group.files, (file) => {
-                const to = focusList.data?.destinations.get(file.id);
-                return to ? <span className="org-moveto" title={to}><FolderOpen size={13} aria-hidden="true" /><span>{tildeDir(to)}</span></span> : <span className="chip info">To organise</span>;
-              })}</div>)}
-              {focusList.data?.next && <button type="button" className="btn sm org-more" disabled={focusList.loadingMore} onClick={focusList.more}>{focusList.loadingMore ? "Loading…" : focus === "duplicates" ? "Show more groups" : "Show more files"}</button>}
-            </div>
-          ) : <div className="scn-list">{fileRows(items)}</div>}
-          {picked.size > 0 && !cleanup.plan && <div className="org-selbar scn-selbar" role="region" aria-label="Selected files">
-            <b>{picked.size.toLocaleString()} selected</b>
-            <span className="muted small">{fmt([...picked.values()].reduce((sum, file) => sum + file.sizeBytes, 0))}</span>
-            {picked.size === 1 && <button className="dup-act" onClick={() => { const [file] = picked.values(); api.filesReveal({ id: file.id }).catch((e: unknown) => setError(errorOf(e))); }}>Show in {fileManager}</button>}
-            <span className="flex-1"></span>
-            {hasCommand(state.backend?.ping, "cleanup_preview") && <>
-              <label className="dup-select" htmlFor="scn-action">
-                <select id="scn-action" aria-label="Action for selected files" value={cleanupAction} onChange={(e) => setCleanupAction(e.target.value as CleanupAction)}>
-                  <option value="trash">Move to {state.backend?.capabilities.trashLabel ?? "Trash"}</option>
-                  <option value="moveToFolder">Move to review folder</option>
-                  <option value="archive">Zip into archive</option>
-                </select>
-                <ChevronDown size={12} aria-hidden="true" />
-              </label>
-              {cleanupAction === "archive" && <input type="text" aria-label="Archive name" placeholder="Archive name" value={archiveName} onChange={(e) => setArchiveName(e.target.value)} />}
-              <button className="btn sm pri" disabled={cleanup.busy || !!cleanup.operationId || (cleanupAction === "archive" && !archiveName.trim())}
-                onClick={() => { if (scanId) void cleanup.preview(() => api.cleanupPreview({ scanId, fileIds: [...picked.keys()], action: cleanupAction, ...(cleanupAction === "archive" ? { archiveName: archiveName.trim() } : {}) })); }}>Preview…</button>
-            </>}
-            <button className="dup-act" onClick={() => setPicked(new Map())}>Clear</button>
-          </div>}
-          {detail && <div ref={detailRef} tabIndex={-1} className="file-detail card mt-2">
-            <FilePreview key={detail.file.id} large load={loadThumbnail} file={{
-              id: detail.file.id, name: detail.file.name, kind: detail.file.fileKind, size: detail.file.sizeBytes,
-              path: displayPath(detail.file), placeholder: detail.file.isPlaceholder, symlink: detail.file.isSymlink,
-              thumbnailId: ["image", "video", "document"].includes(detail.file.fileKind) && !detail.file.isPlaceholder && !detail.file.isSymlink ? detail.file.id : undefined,
-            }} />
-            <div className="file-detail-info"><h3>{detail.file.name}</h3>
-              <dl className="file-metadata detail-metadata">
-                <div><dt>File type</dt><dd>{fileType(detail.file.name)}</dd></div>
-                <div><dt>Size</dt><dd>{fmt(detail.file.sizeBytes)}</dd></div>
-                <div><dt>Created</dt><dd>{fileDate(detail.file.createdAt)}</dd></div>
-                <div><dt>Last modified</dt><dd>{fileDate(detail.file.modifiedAt)}</dd></div>
-                {detail.addedAt && <div><dt>Added</dt><dd>{fileDate(detail.addedAt)}</dd></div>}
-                <div><dt>Location</dt><dd className="file-location">{displayPath(detail.file)}</dd></div>
-                <div><dt>Permissions</dt><dd>{detail.isReadOnly ? "Read-only" : "Writable"}</dd></div>
-              </dl>
-              <button className="btn sm" onClick={() => {
-                setDetail(null);
-                if (infoButtonRef.current?.isConnected) infoButtonRef.current.focus();
-                else searchRef.current?.focus();
-              }}>Close</button>
-            </div>
-          </div>}
-          {!grouped && (cursors.length > 1 || nextCursor) && <div className="scn-pager">
-            <button className="dup-ctl" disabled={cursors.length === 1 || loading} onClick={() => setCursors((value) => value.slice(0, -1))}>Previous</button>
-            <span className="small muted">Page {cursors.length}</span>
-            <button className="dup-ctl" disabled={!nextCursor || loading} onClick={() => { if (nextCursor) setCursors((value) => [...value, nextCursor]); }}>Next</button>
-          </div>}
-        </>
-      )}
-    </div>
-  );
+  return <div className="scn-page">
+    {cleanup.open ? <PlanScreen flow={cleanup} place={place} /> : organise.open ? <PlanScreen flow={organise} place={place} /> : !duplicatesTab && main}
+    {duplicatesOpened.current && <div className="org-pane" hidden={!duplicatesTab || planOpen}><LiveDuplicates shown={state.page === "scan" && duplicatesTab && !planOpen} /></div>}
+  </div>;
 }
 
-/** Parent folder of a path, unchanged otherwise. */
-function tildeDirRaw(path: string) {
-  const separator = path.includes("\\") && !path.includes("/") ? "\\" : "/";
-  return path.slice(0, path.lastIndexOf(separator)) || separator;
+function CheckPercent({ cell }: { cell: ReturnType<typeof createCell<number | null>> }) {
+  const percent = useCell(cell);
+  return <>{percent === null ? "Checking…" : `Checking ${percent}%…`}</>;
 }
 
-/** Parent folder of a path, with the home folder shown as ~ (e.g. ~/Downloads/Work). */
-function tildeDir(path: string) {
-  const separator = path.includes("\\") && !path.includes("/") ? "\\" : "/";
-  const dir = path.slice(0, path.lastIndexOf(separator)) || separator;
-  return dir.replace(/^\/Users\/[^/]+|^\/home\/[^/]+|^[A-Za-z]:\\Users\\[^\\]+/, "~");
+function ShowMore({ label, busy, onClick }: { label: string; busy: boolean; onClick: () => void }) {
+  return <button type="button" className="btn sm org-more" disabled={busy} onClick={onClick}>{busy ? "Loading…" : label}</button>;
 }
 
-function agoText(iso: string) {
-  const minutes = Math.round((Date.now() - Date.parse(iso)) / 60000);
-  if (!Number.isFinite(minutes)) return "";
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.round(hours / 24);
-  return days < 30 ? `${days} d ago` : new Date(iso).toLocaleDateString();
+/** The running scan. A component of its own, so its many updates draw only this line. */
+function ScanLine({ onCancel }: { onCancel: () => void }) {
+  const progress = useScanProgress();
+  const percent = progress?.total ? Math.min(100, Math.round((progress.filesScanned / progress.total) * 100)) : undefined;
+  return <>
+    <div className="org-sub" role="status">Scanning, {many(progress?.filesScanned ?? 0)} in {many(progress?.foldersScanned ?? 0, "folder")} so far
+      <div className={cx("scn-progress", percent === undefined && "indeterminate")} role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <i style={percent === undefined ? undefined : { width: `${percent}%` }} /></div></div>
+    <div className="org-foot"><div className="org-btns"><button type="button" className="btn" onClick={onCancel}>Stop Scan</button></div></div>
+  </>;
 }
 
-/** One file as a table row: select, icon/thumbnail and name, location, size, modified, flags, details. */
-function ScanRow({ file, selected, disabled, onSelect, preview, location, flags, details }: {
-  file: FileItem; selected: boolean; disabled: boolean; onSelect: (on: boolean) => void;
-  preview: ReactNode; location: string; flags: ReactNode; details: ReactNode;
+/** One file: tick box, type colour, name and state, size and age, more below on demand. */
+function FileRow({ file, note, selected, locked, onSelect, load, fileManager, onError }: {
+  file: FileItem; note: ReactNode; selected: boolean; locked: boolean; onSelect: (on: boolean) => void;
+  load: (id: string) => Promise<string | null>; fileManager: string; onError: (error: AppError) => void;
 }) {
   const [open, setOpen] = useState(false);
-  return <div className={cx("scn-tr", selected && "selected")} role="row">
-    <span className="scn-td-check" role="cell"><input type="checkbox" aria-label={`Select ${file.name}`} checked={selected} disabled={disabled} onChange={(e) => onSelect(e.target.checked)} /></span>
-    <span className="scn-td-name" role="cell"><span className="scn-icon">{preview}</span><span className="scn-name" title={file.name}>{file.name}</span></span>
-    <span className="scn-td-loc" role="cell" title={file.path}>{location}</span>
-    <span className="scn-td-size" role="cell">{fmt(file.sizeBytes)}</span>
-    <span className="scn-td-date" role="cell">{file.modifiedAt ? fileDate(file.modifiedAt) : "—"}</span>
-    <span className="scn-td-flags scn-flags" role="cell">{flags}</span>
-    <span role="cell"><button type="button" className="dupi-more" aria-label={`Details for ${file.name}`} title="Details" aria-expanded={open} onClick={() => setOpen(!open)}><Info size={14} aria-hidden="true" /></button></span>
-    <div className={cx("dup-reveal scn-tr-details", open && "open")} inert={!open}><div>{details}</div></div>
-  </div>;
-}
-
-interface FocusGroup { id: string; files: FileItem[]; group?: DuplicateGroup }
-interface FocusData { groups: FocusGroup[]; next?: string; planId?: string; files: number; bytes?: number; groupCount: number; destinations: Map<string, string> }
-
-function actionFile(action: PlannedAction): FileItem {
-  return { id: action.fileId, name: action.name, path: action.from, location: [], sizeBytes: action.sizeBytes,
-    fileKind: inferFileKind(action.name), isPlaceholder: false, isSymlink: false };
-}
-
-function withActions(data: FocusData, actions: PlannedAction[], next?: string): FocusData {
-  const destinations = new Map(data.destinations);
-  actions.forEach((action) => { if (action.to) destinations.set(action.fileId, action.to); });
-  const files = [...(data.groups[0]?.files ?? []), ...actions.map(actionFile)];
-  return { ...data, groups: [{ id: "organise", files }], next, destinations };
-}
-
-/** Loads duplicate groups (`duplicates_list`) or the organise preview's moves (`categorize_preview` + `plan_actions`) page by page. */
-function useFocusFiles(focus: OrganizeFocus | undefined, scanId: string | undefined, revision: number) {
-  const [data, setData] = useState<FocusData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<AppError | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const request = useRef(0);
+  const [detail, setDetail] = useState<FileDetail | null>(null);
   useEffect(() => {
-    const id = ++request.current;
-    setData(null);
-    setError(null);
-    setLoadingMore(false);
-    if (!scanId || (focus !== "duplicates" && focus !== "organise")) { setLoading(false); return; }
-    setLoading(true);
-    const load: Promise<FocusData> = focus === "duplicates"
-      ? api.duplicatesList({ scanId, limit: 50 }).then((page) => ({
-        groups: page.items.map((group) => ({ id: group.groupId, files: group.files, group })), next: page.nextCursor,
-        files: page.fileCount, groupCount: page.groupCount, destinations: new Map() }))
-      : api.categorizePreview({ scanId }).then((plan) => withActions({ groups: [], planId: plan.planId, files: plan.actionCount, bytes: plan.totalBytes, groupCount: 1, destinations: new Map() }, plan.actions, plan.nextActionsCursor));
-    load.then((value) => { if (id === request.current) setData(value); })
-      .catch((e: unknown) => { if (id === request.current) setError(errorOf(e)); })
-      .finally(() => { if (id === request.current) setLoading(false); });
-  }, [focus, scanId, revision, attempt]);
-  const more = useCallback(() => {
-    if (!data?.next || !scanId || loadingMore) return;
-    const id = request.current;
-    setLoadingMore(true);
-    const load: Promise<FocusData> = focus === "duplicates"
-      ? api.duplicatesList({ scanId, cursor: data.next, limit: 50 }).then((page) => ({
-        ...data, groups: [...data.groups, ...page.items.map((group) => ({ id: group.groupId, files: group.files, group }))], next: page.nextCursor }))
-      : api.planActions({ planId: data.planId!, cursor: data.next, limit: 200 }).then((page) => withActions(data, page.items, page.nextCursor));
-    load.then((value) => { if (id === request.current) setData(value); })
-      .catch((e: unknown) => { if (id === request.current) setError(errorOf(e)); })
-      .finally(() => { if (id === request.current) setLoadingMore(false); });
-  }, [data, focus, scanId, loadingMore]);
-  const reload = useCallback(() => setAttempt((value) => value + 1), []);
-  return { data, loading, loadingMore, error, more, reload };
+    if (!open || detail) return;
+    let active = true;
+    api.filesGetMetadata({ id: file.id }).then((value) => { if (active) setDetail(value); }).catch((e: unknown) => { if (active) onError(toAppError(e)); });
+    return () => { active = false; };
+  }, [open]);
+  const Chevron = open ? ChevronUp : ChevronDown;
+  const modified = detail?.file.modifiedAt ?? file.modifiedAt;
+  const pictured = ["image", "video", "document"].includes(file.fileKind) && !file.isPlaceholder && !file.isSymlink;
+  return <li className={cx("scn-row", selected && "selected")} data-kind={file.fileKind}>
+    <div className="scn-line">
+      <label className="org-check" title={locked ? "One copy always stays" : undefined}>
+        <input type="checkbox" aria-label={`Select ${file.name}`} checked={selected} disabled={locked} onChange={(e) => onSelect(e.target.checked)} /></label>
+      <i className="org-square" style={{ background: KIND_SQUARES[file.fileKind] }} aria-hidden="true" />
+      <span className="org-row-text"><b title={file.name}>{file.name}</b><span>{note}</span></span>
+      <span className="org-figs"><b>{fmt(file.sizeBytes)}</b><span>{dayText(modified)}</span></span>
+      <button type="button" className="org-chev" aria-label={`Details for ${file.name}`} aria-expanded={open} onClick={() => setOpen(!open)}><Chevron size={18} aria-hidden="true" /></button>
+    </div>
+    {open && <div className="scn-more">
+      {pictured && <FilePreview load={load} file={{ id: file.id, name: file.name, kind: file.fileKind, size: file.sizeBytes, path: file.path, thumbnailId: file.id }} />}
+      <DupDetails rows={[["Type", fileType(file.name)], ["Location", tilde(folderOf(file.path)), "path"], ["Changed", fileDate(modified)],
+        ...(detail?.file.createdAt ? [["Created", fileDate(detail.file.createdAt)] as [string, string]] : []),
+        ...(detail?.addedAt ? [["Added", fileDate(detail.addedAt)] as [string, string]] : []),
+        ...(detail ? [["Permissions", detail.isReadOnly ? "You can only read" : "You can read and write"] as [string, string]] : []),
+        ...(file.isPlaceholder ? [["Storage", "In the cloud, not downloaded"] as [string, string]] : [])]} />
+      <button type="button" className="btn sm" onClick={() => { api.filesReveal({ id: file.id }).catch((e: unknown) => onError(toAppError(e))); }}>Show in {fileManager}</button>
+    </div>}
+  </li>;
 }

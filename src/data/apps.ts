@@ -21,11 +21,16 @@ export interface SampleApp {
   /** Size of the app itself. */
   size: number;
   /** Days since last opened. */
-  usedDaysAgo: number;
+  /** Null when the system doesn't know. */
+  usedDaysAgo: number | null;
   /** Days since installed. */
-  installedDaysAgo: number;
+  installedDaysAgo: number | null;
   color: string;
+  /** The real app icon (a PNG data URL) when the backend has one. */
+  icon?: string;
   running: boolean;
+  /** Belongs to the system: macOS asks for an administrator password before it goes to the Trash. */
+  needsAdmin?: boolean;
   files: SampleAppFile[];
 }
 

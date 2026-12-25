@@ -12,9 +12,33 @@ import { useGrantedFolders } from "../../state/scope";
 import { homePickerTitle } from "../ComputerAccess";
 import { useIndexedBreakdown } from "../StorageBreakdown";
 import { useVolumeStorage } from "../VolumeStorage";
-import { EMPTY_DATA, plural, size, type CleanData, type CleanItem } from "./model";
+import { brainAtRest } from "./brain";
+import { saveSkippedFolders, skippedFolders } from "./choice";
+import { EMPTY_DATA, ago, isInside, plural, size, type CleanData, type CleanItem } from "./model";
 import * as live from "./liveStore";
 import { hideSample, resetSample, sampleData, sampleSelection, setSampleSelection, showSample, useSampleState } from "./sample";
+
+export interface ScanView {
+  detail: string;
+  /** Share of all steps finished (0 to 1); left out while nothing real is known. */
+  percent?: number;
+  folders: live.ScanFolder[];
+  stopping?: boolean;
+  cancel?: () => void;
+}
+
+export interface ChooseRow { id: string; name: string; about: string; ticked: boolean; /** Can't be changed: missing, or inside a ticked folder. */ fixed: boolean }
+export interface ChooseView {
+  rows: ChooseRow[];
+  /** Folders the scan will go through, one after another. */
+  count: number;
+  toggle: (id: string, on: boolean) => void;
+  start: () => void;
+  /** Allows another folder through the system's picker; it comes back ticked. */
+  add: () => void;
+  adding: boolean;
+  note?: string;
+}
 
 export interface CleanView {
   phase: "loading" | "never" | "scanning" | "error" | "ready";
@@ -22,21 +46,28 @@ export interface CleanView {
   /** Results are shown while a fresh copy loads. */
   refreshing: boolean;
   error: { title: string; message: string; retry: () => void; retryLabel: string; /** A permission problem may be the cause. */ access?: boolean } | null;
-  scan: { title: string; detail: string; percent?: number; cancel?: () => void } | null;
-  never: { title: string; sub: string; action: string; start: () => void; busy: boolean; note?: string } | null;
-  /** Scan again (every indexed location). */
+  scan: ScanView | null;
+  /** What to scan: the folders FilePorter is allowed to read. */
+  choose: ChooseView;
+  /** Results exist, but a scan has just finished and is being grouped. */
+  preparing: boolean;
+  /** How each folder ended when a run failed. */
+  failedFolders: live.ScanFolder[];
+  /** Scan again (the folders ticked in "What to scan"). */
   rescan: (() => void) | null;
   /** Locations the last run couldn't scan, while others worked. */
   runNote: string | null;
+  /** Some of them may only need access. */
+  runAccess: boolean;
   selection: ReadonlySet<string>;
   setSelection: (next: ReadonlySet<string>) => void;
   /** Not now: hide a suggestion until the file changes. */
   dismiss: ((item: CleanItem) => void) | null;
   reveal: ((item: CleanItem) => void) | null;
   thumbnail: ((id: string) => Promise<string | null>) | null;
-  /** Items were cleaned up: take them out right away. */
+  /** Browser prototype: items were cleaned up, take them out. */
   removed: (keys: ReadonlySet<string>) => void;
-  footer: { disk?: string; scannedAt?: string };
+  footer: { disk?: string; scannedAt?: string; junk?: string };
   managerLabel: string;
   trashLabel: string;
   sample: boolean;
@@ -55,7 +86,20 @@ function useDesktopClean(): CleanView {
   const breakdown = useIndexedBreakdown(granted.folders, 0);
   const known = useKnownScans();
   const volumes = useVolumeStorage(ping);
-  const scans = breakdown.locations.map((folder) => known[folder.id]).filter(Boolean);
+  useEffect(() => { live.ensureJunk(ping, caps?.trashLabel ?? "Trash"); }, [ping]);
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(skippedFolders);
+  const folders = granted.folders ?? [];
+  const available = folders.filter((folder) => folder.available);
+  // Ticked folders; one inside another ticked one is read with it, not twice.
+  const outer = (skip: ReadonlySet<string>) => {
+    const ticked = available.filter((folder) => !skip.has(folder.id));
+    return ticked.filter((folder) => !ticked.some((other) => other !== folder && isInside(folder.path, other.path)));
+  };
+  // Results follow the folders of the last scan; until one of those is scanned, everything scanned before is shown.
+  const skipSaved = skippedFolders();
+  const chosenRoots = skipSaved.size ? available.filter((folder) => known[folder.id] && !skipSaved.has(folder.id)) : [];
+  const roots = chosenRoots.filter((folder) => breakdown.locations.includes(folder) || !chosenRoots.some((other) => other !== folder && isInside(folder.path, other.path)));
+  const scans = (roots.length ? roots : breakdown.locations).map((folder) => known[folder.id]).filter(Boolean);
   const scansKey = scans.map((scan) => scan.scanId).join(",");
   const foldersReady = granted.folders !== null;
   useEffect(() => {
@@ -63,34 +107,55 @@ function useDesktopClean(): CleanView {
     // scans is derived from scansKey.
   }, [scansKey, foldersReady, ping]);
 
-  const [choosing, setChoosing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [chooseNote, setChooseNote] = useState<string>();
-  const targets = [...breakdown.locations, ...breakdown.pending];
-  const rescan = () => { live.clearRunError(); void live.startScan(targets, ping); };
-  const choose = async () => {
-    setChoosing(true);
-    setChooseNote(undefined);
-    try {
-      const { folder } = await api.foldersGrant({ title: homePickerTitle() });
-      await granted.reload();
-      if (folder) void live.startScan([folder], ping);
-      else setChooseNote("No folder chosen. Nothing changed.");
-    } catch (e) {
-      setChooseNote(toAppError(e).message);
-    } finally {
-      setChoosing(false);
-    }
+  const scan = (targets: typeof available) => {
+    live.clearRunError();
+    // Junk is measured on its own; a new scan refreshes it once there is something to refresh.
+    if (scansKey) void live.loadJunk(ping, caps?.trashLabel ?? "Trash", true);
+    void live.startScan(targets, ping);
+  };
+  const saved = outer(skipSaved);
+  const targets = saved.length ? saved : outer(new Set());
+  const rescan = () => scan(targets);
+  const targetsNow = outer(skipped);
+  const choose: ChooseView = {
+    rows: folders.map((folder) => {
+      const parent = targetsNow.find((other) => other !== folder && isInside(folder.path, other.path));
+      const files = known[folder.id]?.filesScanned;
+      return { id: folder.id, name: folder.displayName, ticked: folder.available && (!!parent || !skipped.has(folder.id)), fixed: !folder.available || !!parent,
+        about: !folder.available ? "Not available right now" : parent ? `Included in ${parent.displayName}` : files === undefined ? "Not scanned yet" : plural(files, "file") };
+    }),
+    count: targetsNow.length,
+    toggle: (id, on) => setSkipped((now) => { const next = new Set(now); if (on) next.delete(id); else next.add(id); return next; }),
+    start: () => { saveSkippedFolders(skipped); scan(targetsNow); },
+    add: () => {
+      setAdding(true);
+      setChooseNote(undefined);
+      api.foldersGrant({ title: homePickerTitle() }).then(async ({ folder }) => {
+        await granted.reload();
+        if (folder) setSkipped((now) => new Set([...now].filter((id) => id !== folder.id)));
+        else setChooseNote("No folder chosen. Nothing changed.");
+      }).catch((e: unknown) => setChooseNote(toAppError(e).message)).finally(() => setAdding(false));
+    },
+    adding, note: chooseNote,
   };
   const thumbnail = useMemo(() => createThumbnailLoader((id) => api.filesThumbnail({ id })), [snap.key]);
 
   const startup = volumes.summary?.volumes.find((volume) => volume.isStartup) ?? volumes.summary?.volumes[0];
   const disk = startup?.totalBytes && (startup.availableBytes ?? startup.freeBytes) !== null
-    ? `${startup.displayName} · ${size(startup.availableBytes ?? startup.freeBytes ?? 0)} available of ${size(startup.totalBytes)}` : undefined;
+    ? `${startup.displayName} has ${size(startup.availableBytes ?? startup.freeBytes ?? 0)} available of ${size(startup.totalBytes)}.` : undefined;
+
+  // The brain shows how much is left to clean and how much of it is ticked, once that is known.
+  const measured = snap.status === "ready" && !!snap.data && !!scansKey && !(snap.junkBusy && !snap.data.itemCount);
+  const found = snap.data?.itemCount ?? 0;
+  useEffect(() => { if (measured) brainAtRest(found, snap.selection.size); }, [measured, found, snap.selection.size]);
 
   const base = {
-    data: snap.data ?? EMPTY_DATA, refreshing: snap.status === "loading" && !!snap.data,
-    error: null, scan: null, never: null, rescan: targets.length ? rescan : null,
-    runNote: snap.runFailed.length ? `Couldn’t scan ${snap.runFailed.join(", ")}. The results below don’t include ${snap.runFailed.length === 1 ? "it" : "them"}.` : null,
+    data: snap.data ?? EMPTY_DATA, refreshing: (snap.status === "loading" && !!snap.data) || (snap.junkBusy && !!snap.data),
+    error: null, scan: null, choose, preparing: snap.preparing, failedFolders: snap.runFolders, rescan: targets.length ? rescan : null,
+    runNote: [snap.runFailed.length ? `Couldn’t scan ${snap.runFailed.join(", ")}. The results below don’t include ${snap.runFailed.length === 1 ? "it" : "them"}.` : "", snap.junkNote ?? ""].filter(Boolean).join(" ") || null,
+    runAccess: snap.runFailed.length > 0,
     selection: snap.selection, setSelection: live.setSelection,
     dismiss: hasCommand(ping, "suggestions_dismiss") ? (item: CleanItem) => {
       live.dismiss(item).then(
@@ -102,38 +167,39 @@ function useDesktopClean(): CleanView {
       if (item.target.type !== "file") return;
       api.filesReveal({ id: item.target.fileId }).catch((e: unknown) => toast(`Couldn’t show ${item.name}. ${toAppError(e).message}`));
     },
-    thumbnail, removed: live.removeItems,
-    footer: { disk, scannedAt: snap.data?.scannedAt },
+    thumbnail, removed: (keys: ReadonlySet<string>) => live.cleaned(keys),
+    footer: { disk, scannedAt: snap.data?.scannedAt, junk: snap.junkMeasured ? `Junk measured ${ago(snap.junkMeasured.at)}${snap.junkMeasured.cached ? ", from the last scan" : ""}` : undefined },
     managerLabel: caps?.fileManagerLabel ?? "your file manager", trashLabel: caps?.trashLabel ?? "Trash", sample: false,
   } satisfies Omit<CleanView, "phase">;
 
   const run = snap.run;
   if (run) {
-    const where = run.count > 1 ? ` · location ${run.index} of ${run.count}` : "";
-    return { ...base, phase: "scanning", scan: run.phase === "scanning"
-      ? { title: "Scanning your computer…", detail: `Looking through ${run.current} · ${plural(run.files, "file")} checked${where}`, cancel: () => { void live.cancelScan(); } }
-      : { title: "Checking for identical copies…", detail: `${run.current}${run.total ? ` · ${Math.min(100, Math.round(((run.done ?? 0) / run.total) * 100))}%` : ""}${where}`,
-        percent: run.total ? (run.done ?? 0) / run.total : undefined, cancel: () => { void live.cancelScan(); } } };
+    const current = run.folders[run.index];
+    // Reading a folder is the first half of its share and looking for copies the second. A half counts while it runs
+    // only when the backend knows its total.
+    const part = (folder: live.ScanFolder) => folder.status === "waiting" ? 0 : folder.status === "scanning" ? (folder.share ?? 0) / 2 : folder.status === "copies" ? 0.5 + (folder.share ?? 0) / 2 : 1;
+    const share = run.folders.reduce((sum, folder) => sum + part(folder), 0) / run.folders.length;
+    return { ...base, phase: "scanning", scan: {
+      detail: run.stopping ? "Stopping" : current.status === "copies" ? `Checking for identical copies in ${current.name}` : `${plural(current.files, "file")} checked in ${current.name}`,
+      percent: share > 0 ? share : undefined, folders: run.folders, stopping: run.stopping, cancel: () => { void live.cancelScan(); } } };
   }
+  // A scan started in Organize.
   if (state.liveScan.status === "scanning") {
-    const files = state.liveScan.progress?.filesScanned ?? 0;
-    return { ...base, phase: "scanning", scan: { title: "Scanning your computer…", detail: `${plural(files, "file")} checked` } };
+    const { operationId, progress, target } = state.liveScan;
+    const name = folders.find((folder) => folder.id === target)?.displayName, files = progress?.filesScanned ?? 0;
+    return { ...base, phase: "scanning", scan: { detail: `${plural(files, "file")} checked${name ? ` in ${name}` : ""}`, folders: name && target ? [{ id: target, name, status: "scanning", files }] : [],
+      cancel: operationId ? () => { void api.filesCancel({ operationId }).catch((e: unknown) => toast(`Couldn’t stop the scan. ${toAppError(e).message}`)); } : undefined } };
   }
-  if (snap.runError) return { ...base, phase: "error", error: { title: "We couldn’t finish the scan", message: snap.runError.message, retry: rescan, retryLabel: "Try again", access: true } };
+  if (snap.runError) return { ...base, phase: "error", error: { title: "We couldn’t finish the scan", message: snap.runError.message, retry: rescan, retryLabel: "Try Again", access: true } };
   if (state.backendError) return { ...base, phase: "error", error: { title: "FilePorter couldn’t start", message: state.backendError, retry: () => window.location.reload(), retryLabel: "Restart FilePorter" } };
   if (!ping || !foldersReady) {
-    if (granted.error) return { ...base, phase: "error", error: { title: "We couldn’t check which folders FilePorter can use", message: granted.error.message, retry: () => { void granted.reload(); }, retryLabel: "Try again" } };
+    if (granted.error) return { ...base, phase: "error", error: { title: "We couldn’t check which folders FilePorter can use", message: granted.error.message, retry: () => { void granted.reload(); }, retryLabel: "Try Again" } };
     return { ...base, phase: "loading" };
   }
-  if (!scansKey) {
-    const pending = breakdown.pending;
-    return { ...base, phase: "never", never: pending.length
-      ? { title: "Ready when you are", sub: `FilePorter will look through ${pending.map((folder) => folder.displayName).join(", ")}. Nothing changes until you confirm.`, action: "Scan now", start: rescan, busy: false }
-      : { title: "Find space you can free up", sub: "Choose a folder for FilePorter to look through. Your home folder covers Desktop, Documents and Downloads. Nothing changes until you confirm.",
-        action: choosing ? "Waiting for your choice…" : "Choose what to scan", start: () => { void choose(); }, busy: choosing, note: chooseNote } };
-  }
-  if (snap.status === "error" && snap.error) return { ...base, phase: "error", error: { title: "We couldn’t load your results", message: snap.error.message, retry: live.reload, retryLabel: "Try again" } };
-  if (!snap.data) return { ...base, phase: "loading" };
+  if (!scansKey) return { ...base, phase: "never" };
+  if (snap.status === "error" && snap.error) return { ...base, phase: "error", error: { title: "We couldn’t load your results", message: snap.error.message, retry: live.reload, retryLabel: "Try Again" } };
+  // Nothing found yet while junk is still being measured isn't "all clear".
+  if (!snap.data || (!found && snap.junkBusy)) return { ...base, phase: "loading" };
   return { ...base, phase: "ready" };
 }
 
@@ -155,7 +221,8 @@ function useSampleClean(): CleanView {
   const rescan = () => { clearForced(); actions.startScan("your home folder"); };
   const trashLabel = state.plat === "mac" ? "Trash" : "Recycle Bin";
   const base = {
-    data: forced === "empty" ? EMPTY_DATA : data, refreshing: false, error: null, scan: null, never: null, rescan, runNote: null,
+    data: forced === "empty" ? EMPTY_DATA : data, refreshing: false, error: null, scan: null, preparing: false, failedFolders: [], rescan, runNote: null, runAccess: false,
+    choose: { rows: [{ id: "home", name: "Home folder", about: "Not scanned yet", ticked: true, fixed: true }], count: 1, toggle: () => {}, start: rescan, add: () => {}, adding: false },
     selection: sampleSelection(data), setSelection: setSampleSelection,
     dismiss: (item: CleanItem) => {
       const keys = new Set([item.key]);
@@ -164,16 +231,16 @@ function useSampleClean(): CleanView {
     },
     reveal: (item: CleanItem) => toast(`Sample file: ${item.name} would open in ${state.plat === "mac" ? "Finder" : "File Explorer"}.`),
     thumbnail: null, removed: hideSample,
-    footer: { disk: state.plat === "mac" ? "Macintosh HD · 292 GB available of 994 GB" : "Local Disk (C:) · 292 GB available of 994 GB", scannedAt: data.scannedAt },
+    footer: { disk: state.plat === "mac" ? "Macintosh HD has 292 GB available of 994 GB." : "Local Disk (C:) has 292 GB available of 994 GB.", scannedAt: data.scannedAt },
     managerLabel: state.plat === "mac" ? "Finder" : "File Explorer", trashLabel, sample: true,
   } satisfies Omit<CleanView, "phase">;
   if (scanning || forced === "scanning") {
     const pct = forced === "scanning" ? 0.42 : state.scan.pct / 100;
-    return { ...base, phase: "scanning", scan: { title: "Scanning your computer…", detail: `Looking through your home folder · ${Math.round(pct * 100)}%`, percent: pct,
+    return { ...base, phase: "scanning", scan: { detail: "Looking through your home folder", percent: pct, folders: [],
       cancel: forced === "scanning" ? clearForced : actions.cancelScan } };
   }
-  if (forced === "error") return { ...base, phase: "error", error: { title: "We couldn’t finish the scan", message: "FilePorter wasn’t allowed to open Documents. Allow access in your computer’s privacy settings, then try again.", retry: rescan, retryLabel: "Try again", access: true } };
+  if (forced === "error") return { ...base, phase: "error", error: { title: "We couldn’t finish the scan", message: "FilePorter wasn’t allowed to open Documents. Allow access in your computer’s privacy settings, then try again.", retry: rescan, retryLabel: "Try Again", access: true } };
   if (forced === "loading") return { ...base, phase: "loading" };
-  if (forced === "never") return { ...base, phase: "never", never: { title: "Find space you can free up", sub: "Choose a folder for FilePorter to look through. Your home folder covers Desktop, Documents and Downloads. Nothing changes until you confirm.", action: "Choose what to scan", start: rescan, busy: false } };
+  if (forced === "never") return { ...base, phase: "never" };
   return { ...base, phase: "ready" };
 }

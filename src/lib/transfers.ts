@@ -44,10 +44,19 @@ export function formatDuration(seconds: number): string {
   return rest ? `about ${hours} h ${rest} min` : `about ${hours} h`;
 }
 
-/** "48 MB/s · about 3 min left"; "Starting…" until the backend reports a speed. */
+/**
+ * "48 MB/s (384 Mbps)". Both units, because routers and providers advertise network speed in bits while files are
+ * counted in bytes; seeing only one makes a normal speed look eight times too slow.
+ */
+export function speedText(bytesPerSecond: number): string {
+  const megabits = (bytesPerSecond * 8) / 1e6;
+  return `${fmt(bytesPerSecond)}/s (${megabits < 10 ? megabits.toFixed(1) : Math.round(megabits).toLocaleString()} Mbps)`;
+}
+
+/** "48 MB/s (384 Mbps) · about 3 min left"; "Starting…" until the backend reports a speed. */
 export function transferSpeed(progress: TransferProgress): string {
   if (!progress.bytesPerSecond) return "Starting…";
-  const speed = `${fmt(progress.bytesPerSecond)}/s`;
+  const speed = speedText(progress.bytesPerSecond);
   return progress.secondsLeft === undefined ? speed : `${speed} · ${formatDuration(progress.secondsLeft)} left`;
 }
 

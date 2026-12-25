@@ -6,12 +6,14 @@ import type { PairIncoming } from "@bindings/PairIncoming";
 import type { PickedItems } from "@bindings/PickedItems";
 import type { TransferConflict } from "@bindings/TransferConflict";
 import type { TransferIncoming } from "@bindings/TransferIncoming";
-import type { TransferProgress } from "@bindings/TransferProgress";
 import type { TransferState } from "@bindings/TransferState";
+import type { TransferSummary } from "@bindings/TransferSummary";
 import { api } from "../backend/api";
 import { isDesktop, toAppError } from "../backend/call";
 import { onAppWideEvent, track } from "../backend/events";
+import { feedBrain } from "../brain/feed";
 import { FINAL_TRANSFER_STATES } from "../lib/transfers";
+import { clearTransferProgress, setTransferProgress } from "./transferProgress";
 import { useApp } from "./AppContext";
 
 export interface Pairing {
@@ -29,12 +31,11 @@ export interface OutgoingTransfer {
   deviceId: string | null;
   transferId: string | null;
   state: TransferState | null;
-  progress: TransferProgress | null;
   error: AppError | null;
   reason: InterruptReason | null;
 }
 
-const emptySend = (): OutgoingTransfer => ({ selection: null, deviceId: null, transferId: null, state: null, progress: null, error: null, reason: null });
+const emptySend = (): OutgoingTransfer => ({ selection: null, deviceId: null, transferId: null, state: null, error: null, reason: null });
 const terminal = (state: TransferState) => FINAL_TRANSFER_STATES.includes(state);
 
 interface SharingValue {
@@ -50,7 +51,6 @@ interface SharingValue {
   decline: (transferId: string) => Promise<void>;
   resolve: (conflict: TransferConflict, choice: "keepBoth" | "replace" | "skip", applyToAll: boolean) => Promise<void>;
   transferVersion: number;
-  transferProgress: Record<string, TransferProgress>;
   send: OutgoingTransfer;
   selectItems: (mode: "files" | "folder") => Promise<void>;
   selectDevice: (id: string) => void;
@@ -58,7 +58,8 @@ interface SharingValue {
   cancelSend: () => Promise<void>;
   retrySend: () => Promise<void>;
   resumeTransfer: (transferId: string) => Promise<void>;
-  retryTransfer: (transferId: string, deviceId: string) => Promise<void>;
+  /** Sends an earlier transfer again and follows it on the Send screen. */
+  retryTransfer: (entry: Pick<TransferSummary, "transferId" | "deviceId" | "title" | "fileCount" | "totalBytes">) => Promise<void>;
   resetSend: () => void;
 }
 
@@ -71,12 +72,16 @@ export function SharingProvider({ children }: { children: ReactNode }) {
   const [incoming, setIncoming] = useState<TransferIncoming[]>([]);
   const [conflicts, setConflicts] = useState<TransferConflict[]>([]);
   const [transferVersion, setTransferVersion] = useState(0);
-  const [transferProgress, setTransferProgress] = useState<Record<string, TransferProgress>>({});
   const [send, setSend] = useState<OutgoingTransfer>(emptySend);
   const deviceRevision = useRef(0);
   const pairStops = useRef(new Map<string, () => void>());
   const sendStop = useRef<(() => void) | null>(null);
   const applyAll = useRef(new Set<string>());
+  const devicesNow = useRef(devices);
+  devicesNow.current = devices;
+  /** The transfer the brain is showing while files move, and the computer it goes to. */
+  const moving = useRef<string | null>(null);
+  const dest = useRef<"mac" | "pc">("mac");
 
   const addDevice = useCallback((device: Device) => {
     deviceRevision.current++;
@@ -113,6 +118,10 @@ export function SharingProvider({ children }: { children: ReactNode }) {
       ]);
       followPair(payload.pairingId);
     };
+    const aim = (deviceId: string) => {
+      const os = devicesNow.current.find((item) => item.deviceId === deviceId)?.os;
+      if (os) dest.current = os === "macos" ? "mac" : "pc";
+    };
     const off = onAppWideEvent((event) => {
       if (event.name === "device://found" || event.name === "device://updated") addDevice(event.payload.device);
       else if (event.name === "device://lost") {
@@ -127,7 +136,11 @@ export function SharingProvider({ children }: { children: ReactNode }) {
           setConflicts((items) => items.some((item) => item.transferId === event.payload.transferId && item.itemId === event.payload.itemId) ? items : [...items, event.payload]);
         }
       } else if (event.name === "transfer://progress") {
-        setTransferProgress((items) => ({ ...items, [event.payload.transferId]: event.payload }));
+        const { transferId, deviceId, bytesDone, totalBytes } = event.payload;
+        setTransferProgress(event.payload);
+        moving.current = transferId;
+        aim(deviceId);
+        feedBrain("send", { live: true, p: totalBytes ? Math.min(1, Math.round((bytesDone / totalBytes) * 1000) / 1000) : 0, dest: dest.current });
       } else if (event.name === "transfer://state") {
         setTransferVersion((value) => value + 1);
         if (["transferring", "verifying", "completed", "failed", "cancelled", "declined"].includes(event.payload.state)) {
@@ -135,11 +148,12 @@ export function SharingProvider({ children }: { children: ReactNode }) {
         }
         if (terminal(event.payload.state)) {
           setConflicts((items) => items.filter((item) => item.transferId !== event.payload.transferId));
-          setTransferProgress((items) => {
-            const next = { ...items };
-            delete next[event.payload.transferId];
-            return next;
-          });
+          clearTransferProgress(event.payload.transferId);
+          if (moving.current === event.payload.transferId) {
+            moving.current = null;
+            const ok = event.payload.state === "completed";
+            feedBrain("send", ok ? { live: false, p: 1, ok, dest: dest.current } : { live: false, p: 0, dest: dest.current });
+          }
           applyAll.current.delete(event.payload.transferId);
         }
       }
@@ -147,6 +161,15 @@ export function SharingProvider({ children }: { children: ReactNode }) {
     void refreshDevices().catch((e: unknown) => toast(toAppError(e).message));
     return () => { off(); };
   }, [addDevice, followPair, refreshDevices, toast, go]);
+
+  // At rest the brain shows the computer chosen on the Send screen; a new transfer starts from an empty one.
+  const chosenOs = devices.find((item) => item.deviceId === send.deviceId)?.os;
+  useEffect(() => {
+    if (chosenOs) dest.current = chosenOs === "macos" ? "mac" : "pc";
+    if (moving.current) return;
+    const ok = send.state === "completed";
+    feedBrain("send", ok ? { live: false, p: 1, ok, dest: dest.current } : { live: false, p: 0, dest: dest.current });
+  }, [chosenOs, send.transferId, send.state]);
 
   const pair = async (device: Device) => {
     const started = await api.pairRequest({ deviceId: device.deviceId });
@@ -178,14 +201,12 @@ export function SharingProvider({ children }: { children: ReactNode }) {
   };
   const followSend = (transferId: string) => {
     sendStop.current?.();
-    setSend((previous) => ({ ...previous, transferId, state: "queued", progress: null, error: null, reason: null }));
+    setSend((previous) => ({ ...previous, transferId, state: "queued", error: null, reason: null }));
     let stop = () => {};
     stop = track(transferId, (event) => {
       if (event.name === "transfer://state") {
         setSend((previous) => previous.transferId === transferId ? { ...previous, state: event.payload.state, error: event.payload.error ?? null, reason: event.payload.reason ?? null } : previous);
         if (terminal(event.payload.state)) queueMicrotask(() => { stop(); if (sendStop.current === stop) sendStop.current = null; });
-      } else if (event.name === "transfer://progress") {
-        setSend((previous) => previous.transferId === transferId ? { ...previous, progress: event.payload } : previous);
       }
     });
     sendStop.current = stop;
@@ -213,12 +234,13 @@ export function SharingProvider({ children }: { children: ReactNode }) {
   const resumeTransfer = async (transferId: string) => {
     await api.transferResume({ transferId });
   };
-  const retryTransfer = async (transferId: string, deviceId: string) => {
+  const retryTransfer = async ({ transferId, deviceId, title, fileCount, totalBytes }: Parameters<SharingValue["retryTransfer"]>[0]) => {
     if (send.transferId && send.state && !terminal(send.state)) {
       throw { code: "E_INVALID_INPUT", message: "Finish or cancel the current transfer before retrying another.", retryable: false } satisfies AppError;
     }
     const started = await api.transferRetry({ transferId });
-    setSend({ ...emptySend(), deviceId });
+    // The files were picked earlier, so the whole transfer is shown as one line.
+    setSend({ ...emptySend(), deviceId, selection: { items: [{ name: title, isFolder: fileCount > 1, fileCount, sizeBytes: totalBytes }], totalBytes } });
     followSend(started.transferId);
   };
   const resetSend = () => {
@@ -228,7 +250,7 @@ export function SharingProvider({ children }: { children: ReactNode }) {
     setSend(emptySend());
   };
 
-  return <SharingContext.Provider value={{ devices, refreshDevices, addDevice, pair, pairings, respondPair, incoming, conflicts, accept, decline, resolve, transferVersion, transferProgress, send, selectItems, selectDevice, startSend, cancelSend, retrySend, resumeTransfer, retryTransfer, resetSend }}>{children}</SharingContext.Provider>;
+  return <SharingContext.Provider value={{ devices, refreshDevices, addDevice, pair, pairings, respondPair, incoming, conflicts, accept, decline, resolve, transferVersion, send, selectItems, selectDevice, startSend, cancelSend, retrySend, resumeTransfer, retryTransfer, resetSend }}>{children}</SharingContext.Provider>;
 }
 
 export function useSharing() {

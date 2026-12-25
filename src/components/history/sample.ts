@@ -1,25 +1,24 @@
 import type { HistoryEntry, Transfer } from "../../types";
-import type { DetailItem } from "./DetailPanel";
-import { fmtBytes, type EntryIcon, type HistoryEntryView } from "./feed";
-import { inferFileKind } from "../../lib/categoryFiles";
+import type { DetailItem, HistoryEntryView } from "./feed";
+import { fmt } from "../../lib/format";
 
 /* Sample data for the browser prototype only. The desktop app never shows it. */
 
 const DAY = 86_400_000;
 
-const KIND_MAP: Record<string, { filter: HistoryEntryView["filter"]; icon: EntryIcon }> = {
-  "rule applied": { filter: "organize", icon: "rule" },
-  rule: { filter: "organize", icon: "rule" },
-  categorize: { filter: "organize", icon: "organize" },
-  organize: { filter: "organize", icon: "organize" },
-  rename: { filter: "organize", icon: "organize" },
-  copy: { filter: "organize", icon: "organize" },
-  move: { filter: "organize", icon: "organize" },
-  duplicates: { filter: "cleanup", icon: "duplicates" },
-  "clean-up": { filter: "cleanup", icon: "cleanup" },
-  "clean up": { filter: "cleanup", icon: "cleanup" },
-  cleanup: { filter: "cleanup", icon: "cleanup" },
-  scan: { filter: "scans", icon: "scan" },
+const KIND_MAP: Record<string, HistoryEntryView["filter"]> = {
+  "rule applied": "organize",
+  rule: "organize",
+  categorize: "organize",
+  organize: "organize",
+  rename: "organize",
+  copy: "organize",
+  move: "organize",
+  duplicates: "cleanup",
+  "clean-up": "cleanup",
+  "clean up": "cleanup",
+  cleanup: "cleanup",
+  scan: "scans",
 };
 
 export interface SampleOperation extends HistoryEntryView {
@@ -29,17 +28,15 @@ export interface SampleOperation extends HistoryEntryView {
 
 /** Turns an entry from the prototype's shared state into a History row. */
 export function sampleOperation(h: HistoryEntry, at: number): SampleOperation {
-  const kind = KIND_MAP[h.kind.toLowerCase()] ?? { filter: "other" as const, icon: "other" as const };
+  const kind = KIND_MAP[h.kind.toLowerCase()] ?? "other";
   const reason = !h.undo && h.status === "completed" ? h.detail.replace(/^Undo window closed:\s*/i, "") : undefined;
   const skipped = /(\d+) skipped/i.exec(h.detail);
   const detail = reason ? `${h.n.toLocaleString()} ${h.n === 1 ? "file" : "files"}` : h.detail.replace(/\.$/, "");
   return {
-    key: `op:${h.id}`, source: "operation", id: h.id, filter: kind.filter, icon: kind.icon, title: h.title, detail, at,
+    key: `op:${h.id}`, source: "operation", id: h.id, filter: kind, title: h.title, detail, at,
     undoable: h.undo, undone: h.status === "undone", undoReason: reason, itemCount: h.n,
-    status: h.undo ? undefined : h.status === "undone" ? { tone: "mut", icon: "undo", label: "Undone" }
-      : h.status === "failed" ? { tone: "err", icon: "err", label: "Failed" }
-      : h.status === "cancelled" ? { tone: "mut", icon: "x", label: "Cancelled" }
-      : { tone: "mut", icon: "info", label: "Can’t undo" },
+    ...(h.status === "undone" ? { outcome: "undone" } : h.status === "failed" ? { outcome: "failed" } : h.status === "cancelled" ? { outcome: "stopped", outcomeText: "Stopped" }
+      : skipped ? { outcome: "partial", outcomeText: "Partly done" } : { outcome: "done" }),
     sample: { kind: h.kind.toLowerCase(), count: h.n, skipped: skipped ? Number(skipped[1]) : 0 },
   };
 }
@@ -48,16 +45,14 @@ export function sampleTransfer(t: Transfer, at: number): HistoryEntryView {
   const sent = t.dir === "sent";
   const folder = /(\d+) files/.exec(t.what);
   const count = folder ? Number(folder[1]) : t.what.split(",").length;
-  const parts = [`${sent ? "To" : "From"} ${t.peer}`, `${count} ${count === 1 ? "file" : "files"}`, fmtBytes(t.size)];
-  if (t.status === "completed" && t.verified) parts.push("Verified");
-  if (t.status === "failed" && t.err) parts.push(t.err.replace(/\s+[–—-]\s+/g, ", ").replace(/\.$/, ""));
+  const done = t.status === "completed", failed = t.status === "failed";
+  const parts = [`${count} ${count === 1 ? "file" : "files"}`, fmt(t.size)];
+  if (failed && t.err) parts.push(t.err.replace(/\s+[–—-]\s+/g, ", ").replace(/\.$/, ""));
   return {
-    key: `tx:${t.id}`, source: "transfer", id: t.id, filter: "transfers", icon: sent ? "sent" : "received", title: t.what,
-    detail: parts.join(" · "), at, undoable: false, undone: false, itemCount: count, deviceId: t.peer,
-    status: t.status === "completed" ? { tone: "ok", icon: "ok", label: "Completed" }
-      : t.status === "failed" ? { tone: "err", icon: "err", label: "Failed" }
-      : { tone: "mut", icon: "x", label: "Cancelled" },
-    ...(sent && t.status !== "completed" ? { retryLabel: "Retry" } : {}),
+    key: `tx:${t.id}`, source: "transfer", id: t.id, filter: "transfers", at, undoable: false, undone: false, itemCount: count,
+    title: `${done ? sent ? "Sent " : "Received " : ""}${t.what.replace(/ \(folder, [^)]*\)$/, "")} ${sent ? "to" : "from"} ${t.peer}`, detail: parts.join(", "),
+    outcome: done ? "done" : failed ? "failed" : "stopped", outcomeText: done ? undefined : failed ? "Failed" : "Cancelled",
+    ...(sent && !done ? { retryLabel: "Try Again" } : {}),
   };
 }
 
@@ -65,17 +60,17 @@ export function sampleTransfer(t: Transfer, at: number): HistoryEntryView {
 export function extraSamples(now: number): SampleOperation[] {
   const base = { source: "operation" as const, undone: false, undoable: false };
   return [
-    { ...base, key: "op:sample-scan", id: "sample-scan", filter: "scans", icon: "scan", title: "Scanned Downloads", detail: "4,812 files checked · 9.6 GB", at: now - 26 * 60_000, itemCount: 0, status: { tone: "ok", icon: "ok", label: "Done" }, sample: { kind: "scan", count: 0, skipped: 0 } },
-    { ...base, key: "op:sample-cache", id: "sample-cache", filter: "cleanup", icon: "cleanup", title: "Cleared 3.2 GB of app caches", detail: "182 files moved to the Trash, then emptied", at: now - 3 * DAY - 2 * 3_600_000, itemCount: 182, undoReason: "The Trash was emptied, so these files can’t be put back.", status: { tone: "mut", icon: "info", label: "Can’t undo" }, sample: { kind: "cleanup", count: 182, skipped: 0 } },
-    { ...base, key: "op:sample-old", id: "sample-old", filter: "organize", icon: "organize", title: "Sorted Desktop into folders", detail: "58 files", at: now - 96 * DAY, itemCount: 58, undoReason: "This is older than 90 days, so its undo details were cleared.", status: { tone: "mut", icon: "info", label: "Can’t undo" }, sample: { kind: "categorize", count: 0, skipped: 0 } },
+    { ...base, key: "op:sample-scan", id: "sample-scan", filter: "scans", title: "Scanned Downloads", detail: "4,812 files checked, 9.6 GB", at: now - 26 * 60_000, itemCount: 0, outcome: "done", sample: { kind: "scan", count: 0, skipped: 0 } },
+    { ...base, key: "op:sample-cache", id: "sample-cache", filter: "cleanup", title: "Cleared 3.2 GB of app caches", detail: "182 files moved to the Trash, then emptied", at: now - 3 * DAY - 2 * 3_600_000, itemCount: 182, undoReason: "The Trash was emptied, so these files can’t be put back.", outcome: "done", sample: { kind: "cleanup", count: 182, skipped: 0 } },
+    { ...base, key: "op:sample-old", id: "sample-old", filter: "organize", title: "Sorted Desktop into folders", detail: "58 files", at: now - 96 * DAY, itemCount: 58, undoReason: "This is older than 90 days, so its undo details were cleared.", outcome: "done", sample: { kind: "categorize", count: 0, skipped: 0 } },
   ];
 }
 
 export function extraTransfers(now: number): HistoryEntryView[] {
   return [{
-    key: "tx:sample-declined", source: "transfer", id: "sample-declined", filter: "transfers", icon: "sent", title: "Holiday-video.mp4",
-    detail: "To Studio iMac · 1 file · 880.0 MB", at: now - 4 * DAY, undoable: false, undone: false, itemCount: 1, deviceId: "Studio iMac",
-    status: { tone: "mut", icon: "x", label: "Declined" }, retryLabel: "Send again",
+    key: "tx:sample-declined", source: "transfer", id: "sample-declined", filter: "transfers", title: "Holiday-video.mp4 to Studio iMac",
+    detail: "1 file, 880 MB", at: now - 4 * DAY, undoable: false, undone: false, itemCount: 1,
+    outcome: "undone", outcomeText: "Declined", retryLabel: "Send Again",
   }];
 }
 
@@ -108,22 +103,20 @@ export function sampleOperationItems(entry: SampleOperation, putBack: Set<string
     const removed = kind === "duplicates" || kind === "cleanup";
     const done = entry.undone || putBack.has(id);
     return {
-      id, name, kind: inferFileKind(name), path: to ? `${from} → ${to}` : from,
-      status: done ? { tone: "mut", icon: "undo", label: "Put back" }
-        : isSkipped ? { tone: "warn", icon: "warn", label: "Skipped: in use by another app" }
-        : { tone: "mut", icon: "ok", label: removed ? "Moved to the Trash" : kind === "rename" ? "Renamed" : "Moved" },
-      selectable: entry.undoable && !done && !isSkipped,
+      id, name, selectable: entry.undoable && !done && !isSkipped,
+      ...(done ? { place: "Put back" } : isSkipped ? { place: "Skipped: in use by another app", tone: "warn" }
+        : { place: `${from} to ${to ?? (removed ? "Trash" : "Sorted")}` }),
     } satisfies DetailItem;
   });
 }
 
 export function sampleTransferItems(entry: HistoryEntryView, limit: number): DetailItem[] {
   const folder = /^(.*?) \(folder, (\d+) files\)$/.exec(entry.title);
-  if (!folder) return entry.title.split(",").map((name, index) => ({ id: `${entry.id}-${index}`, name: name.trim(), kind: inferFileKind(name.trim()) }));
+  if (!folder) return entry.title.split(",").map((name, index) => ({ id: `${entry.id}-${index}`, name: name.trim(), place: "" }));
   const pool = ["hero-banner.png", "logo-dark.svg", "icon-set.zip", "brand-guide.pdf", "photo-shoot-01.jpg", "photo-shoot-02.jpg", "mockup.fig", "readme.txt"];
   const count = Math.min(Number(folder[2]), limit);
   return Array.from({ length: count }, (_, index) => {
     const name = index < pool.length ? pool[index] : pool[index % pool.length].replace(/(\.[^.]+)$/, `-${index}$1`);
-    return { id: `${entry.id}-${index}`, name, path: folder[1], kind: inferFileKind(name), size: fmtBytes(1.2e6 + ((index * 7919) % 9) * 0.8e6) };
+    return { id: `${entry.id}-${index}`, name, place: `${folder[1]}, ${fmt(1.2e6 + ((index * 7919) % 9) * 0.8e6)}` };
   });
 }

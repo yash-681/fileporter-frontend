@@ -1,21 +1,17 @@
-import type { ItemOutcome } from "@bindings/ItemOutcome";
-import type { ActionKind } from "@bindings/ActionKind";
 import type { OperationKind } from "@bindings/OperationKind";
+import type { OperationStatus } from "@bindings/OperationStatus";
 import type { OperationSummary } from "@bindings/OperationSummary";
+import type { OperationItem } from "@bindings/OperationItem";
 import type { TransferSummary } from "@bindings/TransferSummary";
+import type { ActivityStatus } from "../../brain/brain-stage";
+import { fmt } from "../../lib/format";
 
 /** Filter chips on the History page. */
 export type HistoryFilter = "all" | "cleanup" | "organize" | "transfers" | "scans";
 
 export const FILTER_LABELS: Record<HistoryFilter, string> = {
-  all: "All", cleanup: "Clean up", organize: "Organize", transfers: "Transfers", scans: "Scans",
+  all: "All", cleanup: "Clean", organize: "Organize", transfers: "Transfers", scans: "Scans",
 };
-
-export type EntryIcon = "scan" | "cleanup" | "duplicates" | "rule" | "organize" | "undo" | "sent" | "received" | "other";
-export type Tone = "ok" | "err" | "warn" | "mut";
-export type StatusIcon = "ok" | "err" | "warn" | "x" | "undo" | "info" | "busy";
-
-export interface EntryStatus { tone: Tone; icon: StatusIcon; label: string }
 
 /** One row of the unified History list, whatever produced it. */
 export interface HistoryEntryView {
@@ -23,7 +19,6 @@ export interface HistoryEntryView {
   source: "operation" | "transfer";
   id: string;
   filter: Exclude<HistoryFilter, "all"> | "other";
-  icon: EntryIcon;
   title: string;
   detail: string;
   /** Epoch ms, used for ordering and grouping. */
@@ -32,87 +27,79 @@ export interface HistoryEntryView {
   undone: boolean;
   /** Why undo isn't possible, user-facing. */
   undoReason?: string;
-  /** Right-side status text when there is no Undo button. */
-  status?: EntryStatus;
+  /** How it ended; decides the round mark. */
+  outcome: ActivityStatus;
+  /** Said before the details unless everything went well, e.g. "Partly done". */
+  outcomeText?: string;
+  /** Still going. */
+  running?: boolean;
   /** Transfers that can be sent again. */
   retryLabel?: string;
-  /** Extra data the page needs to act on the entry. */
-  deviceId?: string;
+  /** The transfer behind the row, needed to send it again. */
+  transfer?: TransferSummary;
   itemCount: number;
 }
 
 const OP_FILTER: Record<OperationKind, HistoryEntryView["filter"]> = {
   cleanup: "cleanup", duplicates: "cleanup", categorize: "organize", rule: "organize", scan: "scans", undo: "other",
 };
-const OP_ICON: Record<OperationKind, EntryIcon> = {
-  cleanup: "cleanup", duplicates: "duplicates", categorize: "organize", rule: "rule", scan: "scan", undo: "undo",
-};
 
-/** Backend operation kinds behind each chip (Clean up covers duplicates too). */
+/** Backend operation kinds behind each chip (Clean covers duplicates too). */
 export const FILTER_KINDS: Record<HistoryFilter, OperationKind[] | null> = {
   all: null, cleanup: ["cleanup", "duplicates"], organize: ["categorize", "rule"], transfers: [], scans: ["scan"],
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-export function fmtBytes(b: number): string {
-  if (b < 1e3) return `${b} B`;
-  if (b < 1e6) return `${(b / 1e3).toFixed(0)} KB`;
-  if (b < 1e9) return `${(b / 1e6).toFixed(1)} MB`;
-  return `${(b / 1e9).toFixed(2)} GB`;
-}
-
 const time = (value: string | undefined) => {
   const t = value ? Date.parse(value) : NaN;
   return Number.isNaN(t) ? 0 : t;
+};
+
+const OP_OUTCOME: Record<OperationStatus, [ActivityStatus, string?]> = {
+  running: ["done"], completed: ["done"], partial: ["partial", "Partly done"], partiallyUndone: ["partial", "Partly undone"],
+  failed: ["failed", "Failed"], cancelled: ["stopped", "Stopped"], undone: ["undone", "Undone"],
 };
 
 export function operationEntry(op: OperationSummary): HistoryEntryView {
   const parts = op.detail.trim().replace(/\.$/, "").split(/\.\s+/).filter(Boolean);
   if (op.failed > 0 && !/fail/i.test(op.detail)) parts.push(`${op.failed.toLocaleString()} failed`);
   if (!parts.length) parts.push(plural(op.itemCount, "file"));
-  const undone = op.status === "undone";
-  let status: EntryStatus | undefined;
-  if (op.status === "running") status = { tone: "mut", icon: "busy", label: "In progress" };
-  else if (op.undoable) status = undefined;
-  else if (undone) status = { tone: "mut", icon: "undo", label: "Undone" };
-  else if (op.status === "failed") status = { tone: "err", icon: "err", label: "Failed" };
-  else if (op.status === "cancelled" && !op.succeeded) status = { tone: "mut", icon: "x", label: "Cancelled" };
-  else if (op.kind === "scan" || op.kind === "undo") status = op.status === "partial" || op.status === "partiallyUndone"
-    ? { tone: "warn", icon: "warn", label: "Partly done" } : { tone: "ok", icon: "ok", label: "Done" };
-  else status = { tone: "mut", icon: "info", label: "Can’t undo" };
+  if (op.bytesAffected) parts.push(fmt(op.bytesAffected));
+  const [outcome, outcomeText] = OP_OUTCOME[op.status === "completed" && op.failed + op.skipped > 0 ? "partial" : op.status];
+  // "12 moved to Trash, 2 skipped", but a new sentence stays one: "Disk was disconnected. Nothing was changed".
+  const detail = parts.reduce((text, part) => `${text}${/^[A-Z]/.test(part) ? ". " : ", "}${part}`);
   return {
-    key: `op:${op.operationId}`, source: "operation", id: op.operationId,
-    filter: OP_FILTER[op.kind], icon: OP_ICON[op.kind], title: op.title, detail: parts.join(" · "),
-    at: time(op.startedAt), undoable: op.undoable && op.status !== "running", undone,
-    undoReason: op.undoable ? undefined : op.undoUnavailableReason, status, itemCount: op.itemCount,
+    key: `op:${op.operationId}`, source: "operation", id: op.operationId, filter: OP_FILTER[op.kind], title: op.title, detail,
+    at: time(op.startedAt), undoable: op.undoable && op.status !== "running", undone: op.status === "undone",
+    undoReason: op.undoable ? undefined : op.undoUnavailableReason, running: op.status === "running",
+    // The backend's own sentence may already start with it, like "Failed: destination drive was disconnected".
+    outcome, outcomeText: outcomeText && !detail.toLowerCase().startsWith(outcomeText.toLowerCase()) ? outcomeText : undefined,
+    itemCount: op.itemCount,
   };
 }
 
 export const FINAL_TRANSFER: readonly TransferSummary["state"][] = ["completed", "failed", "cancelled", "declined"];
 
 export function transferEntry(t: TransferSummary): HistoryEntryView {
-  const sent = t.direction === "sent";
-  const parts = [`${sent ? "To" : "From"} ${t.deviceName}`, plural(t.fileCount, "file"), fmtBytes(t.totalBytes)];
-  if (t.state === "completed" && t.verified) parts.push("Verified");
+  const sent = t.direction === "sent", done = t.state === "completed";
+  const what = t.title.replace(/ \(folder, [^)]*\)$/, "");
+  const parts = [plural(t.fileCount, "file"), fmt(t.totalBytes)];
   if (t.state === "failed" && t.error?.message) parts.push(t.error.message.replace(/\.$/, ""));
-  const status: EntryStatus = t.state === "completed" ? { tone: "ok", icon: "ok", label: "Completed" }
-    : t.state === "failed" ? { tone: "err", icon: "err", label: "Failed" }
-    : t.state === "declined" ? { tone: "mut", icon: "x", label: "Declined" }
-    : t.state === "cancelled" ? { tone: "mut", icon: "x", label: "Cancelled" }
-    : { tone: "mut", icon: "busy", label: "In progress" };
   const retryable = sent && (t.state === "cancelled" || t.state === "declined" || (t.state === "failed" && t.error?.retryable === true));
   return {
     key: `tx:${t.transferId}`, source: "transfer", id: t.transferId, filter: "transfers",
-    icon: sent ? "sent" : "received", title: t.title, detail: parts.join(" · "), at: time(t.startedAt),
-    undoable: false, undone: false, status, deviceId: t.deviceId, itemCount: t.fileCount,
-    ...(retryable ? { retryLabel: t.state === "declined" ? "Send again" : "Retry" } : {}),
+    title: `${done ? sent ? "Sent " : "Received " : ""}${what} ${sent ? "to" : "from"} ${t.deviceName}`,
+    detail: parts.join(", "), at: time(t.startedAt), undoable: false, undone: false, itemCount: t.fileCount, transfer: t,
+    outcome: done ? "done" : t.state === "failed" ? "failed" : t.state === "declined" ? "undone" : "stopped",
+    outcomeText: t.state === "failed" ? "Failed" : t.state === "declined" ? "Declined" : t.state === "cancelled" ? "Cancelled" : undefined,
+    ...(retryable ? { retryLabel: t.state === "declined" ? "Send Again" : "Try Again" } : {}),
   };
 }
 
 export function matchesQuery(entry: HistoryEntryView, query: string): boolean {
   const q = query.trim().toLowerCase();
-  return !q || `${entry.title} ${entry.detail}`.toLowerCase().includes(q);
+  return !q || `${entry.title} ${entry.outcomeText ?? ""} ${entry.detail}`.toLowerCase().includes(q);
 }
 
 export function matchesFilter(entry: HistoryEntryView, filter: HistoryFilter): boolean {
@@ -179,14 +166,9 @@ export function dayLabel(at: number, now = Date.now()): string {
   });
 }
 
-/** "Just now", "12 min ago", "3 h ago" today; the time of day for earlier days (the day is the group heading). */
-export function relativeTime(at: number, now = Date.now()): string {
-  const minutes = Math.floor((now - at) / 60_000);
-  if (startOfDay(at) === startOfDay(now) && minutes >= 0) {
-    if (minutes < 1) return "Just now";
-    if (minutes < 60) return `${minutes} min ago`;
-    return `${Math.floor(minutes / 60)} h ago`;
-  }
+/** The time of day; the day itself is the heading above the row. */
+export function clockTime(at: number, now = Date.now()): string {
+  if (now >= at && now - at < 60_000) return "just now";
   return new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
@@ -203,24 +185,49 @@ export function groupByDay(entries: HistoryEntryView[], now = Date.now()): { lab
 
 /** Retention copy under the heading. 0 days keeps undo details until the user clears them. */
 export function retentionLine(days: number | null | undefined): string {
-  if (days === null || days === undefined) return "Cleanups, moves and transfers. Older entries stay listed but can’t be undone.";
-  if (days <= 0) return "Cleanups, moves and transfers, kept until you clear them.";
-  return `Cleanups, moves and transfers. Kept for ${plural(days, "day")}; older entries stay listed but can’t be undone.`;
+  if (days === null || days === undefined) return "Older entries stay listed but can’t be undone";
+  return days <= 0 ? "Undo works until you clear old details" : `Undo works for ${plural(days, "day")}. Older entries stay listed`;
 }
 
-/* ---------- Per-file outcome ---------- */
+/* ---------- One file of an entry ---------- */
 
-const ACTION_DONE: Record<ActionKind, string> = {
-  move: "Moved", copy: "Copied", rename: "Renamed", trash: "Moved to the Trash", trashFolder: "Moved to the Trash", archive: "Archived",
-};
+export interface DetailItem {
+  id: string;
+  name: string;
+  /** Where it was and went, or what happened to it. */
+  place: string;
+  tone?: "warn" | "err";
+  /** Can still be put back. */
+  selectable?: boolean;
+}
 
-export function itemOutcome(action: ActionKind, outcome: ItemOutcome, binName = "Trash", error?: string): EntryStatus {
-  if (outcome === "undone") return { tone: "mut", icon: "undo", label: "Put back" };
-  if (outcome === "skipped") return { tone: "warn", icon: "warn", label: error ? `Skipped: ${error}` : "Skipped" };
-  if (outcome === "failed") return { tone: "err", icon: "err", label: error ? `Failed: ${error}` : "Failed" };
-  if (outcome === "pending") return { tone: "mut", icon: "x", label: "Not done" };
-  const label = ACTION_DONE[action].replace("Trash", binName);
-  return { tone: "mut", icon: "ok", label };
+const cut = (path: string) => Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+const folderOf = (path: string) => path.slice(0, Math.max(cut(path), 1));
+const nameOf = (path: string) => path.slice(cut(path) + 1);
+
+export function operationItem(item: OperationItem, index: number, undoable: boolean, binName: string, show: (folder: string) => string): DetailItem {
+  const id = item.itemId ?? `item-${index}`, why = item.error?.message;
+  const base = { id, name: item.name, selectable: undoable && !!item.itemId && item.outcome === "done" };
+  if (item.outcome === "undone") return { ...base, place: "Put back" };
+  if (item.outcome === "pending") return { ...base, place: "Not done" };
+  if (item.outcome !== "done") {
+    const said = item.outcome === "skipped" ? "Skipped" : "Failed";
+    return { ...base, place: why ? `${said}: ${why.replace(/\.$/, "")}` : said, tone: item.outcome === "skipped" ? "warn" : "err" };
+  }
+  const from = show(folderOf(item.from));
+  if (item.action === "trash" || item.action === "trashFolder") return { ...base, place: `${from} to ${binName}` };
+  if (!item.to) return { ...base, place: from };
+  if (item.action === "rename") return { ...base, place: nameOf(item.to) === item.name ? `Was ${nameOf(item.from)}` : `Now ${nameOf(item.to)}` };
+  if (item.action === "archive") return { ...base, place: `Archived in ${nameOf(item.to)}` };
+  return { ...base, place: item.action === "copy" ? `Copied to ${show(folderOf(item.to))}` : `${from} to ${show(folderOf(item.to))}` };
+}
+
+/** One page of an entry's files. */
+export interface DetailPage {
+  items: DetailItem[];
+  nextCursor?: string;
+  /** Why it can't be undone after all; absent while it can. */
+  cantUndo?: string;
 }
 
 /* ---------- Prototype ---------- */

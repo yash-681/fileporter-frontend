@@ -12,18 +12,27 @@ import { toAppError } from "../../backend/call";
 import { onBackendEvent, track } from "../../backend/events";
 import { hasCommand } from "../../backend/features";
 import { forgetScan, recordScan } from "../../backend/knownScans";
+import { orphanItems, ruleItems, systemItems } from "./junkData";
 import { buildCleanData, preselection, type CleanData, type CleanItem, type ScanResult } from "./model";
 
-export interface ScanRun {
-  /** Location being scanned and its position in the run. */
-  current: string;
-  index: number;
-  count: number;
-  phase: "scanning" | "copies";
+export interface ScanFolder {
+  id: string;
+  name: string;
+  status: "waiting" | "scanning" | "copies" | "done" | "failed" | "stopped";
+  /** Files checked so far. */
   files: number;
-  done?: number;
-  total?: number;
+  /** Real share of the current step (0 to 1), when the backend knows the total. */
+  share?: number;
+  /** Why it failed. */
+  reason?: string;
+}
+
+/** Folders are scanned one after another; `index` is the one being worked on. */
+export interface ScanRun {
+  folders: ScanFolder[];
+  index: number;
   operationId?: string;
+  stopping?: boolean;
 }
 
 export interface LiveSnapshot {
@@ -35,10 +44,20 @@ export interface LiveSnapshot {
   runError: AppError | null;
   /** Locations a finished run couldn't scan, while others succeeded. */
   runFailed: string[];
+  /** How each folder ended when the whole run failed. */
+  runFolders: ScanFolder[];
+  /** A scan has just finished and its results are being grouped. */
+  preparing: boolean;
   selection: ReadonlySet<string>;
+  /** Junk measuring problems that didn't stop the rest of Clean (e.g. protected folders). */
+  junkNote: string | null;
+  /** Newest junk measurement and whether every row came from the saved index, for "Measured … from the last scan". */
+  junkMeasured: { at: string; cached: boolean } | null;
+  /** True while the junk measuring (or its refresh) is running, so the screen can say "Updating…" and offer Cancel. */
+  junkBusy: boolean;
 }
 
-let snap: LiveSnapshot = { key: "", status: "idle", data: null, error: null, run: null, runError: null, runFailed: [], selection: new Set() };
+let snap: LiveSnapshot = { key: "", status: "idle", data: null, error: null, run: null, runError: null, runFailed: [], runFolders: [], preparing: false, selection: new Set(), junkNote: null, junkMeasured: null, junkBusy: false };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<LiveSnapshot>) => { snap = { ...snap, ...patch }; listeners.forEach((listener) => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); startWatching(); return () => { listeners.delete(listener); }; };
@@ -52,6 +71,10 @@ const MAX_PAGES = 4;
 let generation = 0;
 let lastScans: ScanSummary[] = [];
 let lastPing: PingResponse | null | undefined;
+let lastResults: ScanResult[] = [];
+/** Junk the backend measured outside any scan (caches, leftovers, system locations), merged into the same categories. */
+let extras: CleanItem[] = [];
+const knownExtras = new Set<string>();
 
 async function loadKind(scanId: string, kind: SuggestionKind) {
   const items: SuggestionItem[] = [];
@@ -101,14 +124,16 @@ async function load(scans: ScanSummary[], ping: PingResponse | null | undefined,
     }
     const results = (await Promise.all(scans.map((scan) => loadScan(scan, ping)))).filter((value): value is ScanResult => !!value);
     if (id !== generation) return;
-    const data = buildCleanData(results);
+    lastResults = results;
+    const data = buildCleanData(results, extras);
     const keys = new Set(data.categories.flatMap((category) => category.items.map((item) => item.key)));
     // A reload of the same results keeps the user's choices; new results start from the evidence-backed selection.
     const selection = sameKey && snap.data ? new Set([...snap.selection].filter((itemKey) => keys.has(itemKey))) : preselection(data);
-    set({ status: "ready", data, selection });
+    extras.forEach((item) => knownExtras.add(item.key));
+    set({ status: "ready", data, selection, preparing: false });
   } catch (e) {
     if (id !== generation) return;
-    set({ status: "error", error: toAppError(e) });
+    set({ status: "error", error: toAppError(e), preparing: false });
   }
 }
 
@@ -118,7 +143,7 @@ export function ensureLoaded(scans: ScanSummary[], ping: PingResponse | null | u
   lastPing = ping;
   const key = scans.map((scan) => scan.scanId).sort().join(",");
   if (key === snap.key && snap.status !== "idle") return;
-  if (!key) { generation++; set({ key, status: "ready", data: buildCleanData([]), error: null, selection: new Set() }); return; }
+  if (!key) { generation++; lastResults = []; set({ key, status: "ready", data: buildCleanData([], extras), error: null, selection: new Set(), preparing: false }); return; }
   void load(scans, ping, key);
 }
 
@@ -154,6 +179,16 @@ export function removeItems(keys: ReadonlySet<string>) {
 
 let cancelled = false;
 const patchRun = (patch: Partial<ScanRun>) => { const current: ScanRun | null = snap.run; if (current) set({ run: { ...current, ...patch } }); };
+/** Changes the row of the folder being scanned. */
+const patchFolder = (patch: Partial<ScanFolder>) => {
+  const run: ScanRun | null = snap.run;
+  if (run) set({ run: { ...run, folders: run.folders.map((folder, n) => (n === run.index ? { ...folder, ...patch } : folder)) } });
+};
+/** Remembers what Stop has to cancel. Stop may have been pressed before the job had an id. */
+function running(operationId: string) {
+  patchRun({ operationId });
+  if (cancelled) void cancelOperation(operationId);
+}
 
 function follow(operationId: string, onEvent: (event: Parameters<Parameters<typeof track>[1]>[0]) => void): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -176,58 +211,67 @@ const runningId = (e: unknown) => {
   return error.code === "E_INVALID_INPUT" && details && typeof details === "object" && !Array.isArray(details) && typeof details.operationId === "string" ? details.operationId : null;
 };
 
-/** Scans each location with the existing scan job, then checks it for identical copies. */
+/** Scans each location with the existing scan job, one after another, then checks it for identical copies. */
 export async function startScan(folders: GrantedFolder[], ping: PingResponse | null | undefined) {
   if (snap.run || !folders.length) return;
   cancelled = false;
-  set({ runError: null, runFailed: [] });
+  set({ runError: null, runFailed: [], runFolders: [], run: { index: 0, folders: folders.map((folder) => ({ id: folder.id, name: folder.displayName, status: "waiting", files: 0 })) } });
   const failed: { name: string; error: AppError }[] = [];
   for (const [index, folder] of folders.entries()) {
     if (cancelled) break;
-    const base = { current: folder.displayName, index: index + 1, count: folders.length };
-    set({ run: { ...base, phase: "scanning", files: 0 } });
+    patchRun({ index, operationId: undefined });
+    patchFolder({ status: "scanning" });
     try {
       let summary: ScanSummary | null = null;
       const onEvent = (event: Parameters<Parameters<typeof track>[1]>[0]) => {
-        if (event.name === "scan://progress") patchRun({ files: event.payload.filesScanned });
+        if (event.name === "scan://progress") patchFolder({ files: event.payload.filesScanned, share: event.payload.total ? Math.min(1, event.payload.filesScanned / event.payload.total) : undefined });
         if (event.name === "scan://completed") summary = event.payload.summary;
       };
       let operationId: string;
       try { operationId = (await api.filesScan({ folderId: folder.id, includeHidden: false })).operationId; }
       catch (e) { const joined = runningId(e); if (!joined) throw e; operationId = joined; }
-      patchRun({ operationId });
+      running(operationId);
       await follow(operationId, onEvent);
       const finished = summary as ScanSummary | null;
-      if (finished) recordScan(finished);
+      if (finished) { recordScan(finished); patchFolder({ files: finished.filesScanned, share: undefined }); }
       if (finished && !cancelled && hasCommand(ping, "duplicates_find")) {
-        patchRun({ phase: "copies", done: undefined, total: undefined, operationId: undefined });
+        patchRun({ operationId: undefined });
+        patchFolder({ status: "copies" });
         try {
           let checkId: string;
           try { checkId = (await api.duplicatesFind({ scanId: finished.scanId })).operationId; }
           catch (e) { const joined = runningId(e); if (!joined) throw e; checkId = joined; }
-          patchRun({ operationId: checkId });
+          running(checkId);
           await follow(checkId, (event) => {
-            if (event.name === "op://progress") patchRun({ done: event.payload.completed, total: event.payload.total });
+            if (event.name === "op://progress" && event.payload.total) patchFolder({ share: Math.min(1, event.payload.completed / event.payload.total) });
           });
         } catch { /* The scan itself finished; copies can be checked again later. */ }
       }
+      patchFolder({ status: "done", share: undefined });
     } catch (e) {
-      if (!cancelled) failed.push({ name: folder.displayName, error: toAppError(e) });
+      const error = toAppError(e);
+      if (cancelled) patchFolder({ status: "stopped" });
+      else { failed.push({ name: folder.displayName, error }); patchFolder({ status: "failed", reason: error.message }); }
     }
   }
   const all = failed.length === folders.length;
-  set({ run: null, runError: all && failed[0] ? failed[0].error : null, runFailed: all ? [] : failed.map((entry) => entry.name) });
+  const ended = snap.run as ScanRun | null;
+  set({ run: null, runError: all && failed[0] ? failed[0].error : null, runFailed: all ? [] : failed.map((entry) => entry.name), runFolders: all && ended ? ended.folders : [], preparing: !all && !cancelled });
   // Same scan IDs (e.g. a cancelled first scan) don't change the key, so refresh explicitly.
   reload();
 }
 
+const cancelOperation = (operationId: string) => api.operationCancel({ operationId }).catch(() => api.filesCancel({ operationId }).catch(() => {}));
+
 export async function cancelScan() {
   cancelled = true;
-  const operationId = snap.run?.operationId;
-  if (operationId) await api.operationCancel({ operationId }).catch(() => api.filesCancel({ operationId }).catch(() => {}));
+  const run = snap.run;
+  if (!run) return;
+  patchRun({ stopping: true });
+  if (run.operationId) await cancelOperation(run.operationId);
 }
 
-export const clearRunError = () => set({ runError: null, runFailed: [] });
+export const clearRunError = () => set({ runError: null, runFailed: [], runFolders: [] });
 
 /** Anything that changes files (clean-ups, undo, duplicate checks elsewhere) refreshes the results. */
 let watching = false;
@@ -240,4 +284,86 @@ function startWatching() {
     window.clearTimeout(timer);
     timer = window.setTimeout(reload, 400);
   });
+}
+
+// ---- Junk: measured by the backend's junk commands, independent of folders and scans ----
+
+let junkGeneration = 0;
+let junkPing: PingResponse | null | undefined;
+let junkLoaded = false;
+let junkTrash = "Trash";
+
+/** Rebuilds the results with the latest junk, keeping the user's choices and preselecting only junk they haven't seen. */
+function applyExtras() {
+  if (!snap.data || snap.status === "error") return;
+  const data = buildCleanData(lastResults, extras);
+  const keys = new Set(data.categories.flatMap((category) => category.items.map((item) => item.key)));
+  const selection = new Set([...snap.selection].filter((key) => keys.has(key)));
+  for (const item of extras) {
+    if (!knownExtras.has(item.key) && item.preselect) selection.add(item.key);
+    knownExtras.add(item.key);
+  }
+  set({ data, selection });
+}
+
+/** Measures junk once per session; `refresh` re-measures everything (the "Scan again" button). */
+export async function loadJunk(ping: PingResponse | null | undefined, trashLabel: string, refresh = false) {
+  junkPing = ping;
+  junkTrash = trashLabel;
+  if (!hasCommand(ping, "junk_scan")) return;
+  junkLoaded = true;
+  const id = ++junkGeneration;
+  const trash = trashLabel;
+  set({ junkBusy: true });
+  const [rules, orphans, system] = await Promise.allSettled([
+    refresh && hasCommand(ping, "junk_index_refresh") ? api.junkIndexRefresh() : api.junkScan(),
+    hasCommand(ping, "junk_orphans_scan") ? api.junkOrphansScan() : Promise.resolve(null),
+    hasCommand(ping, "junk_system_scan") ? api.junkSystemScan() : Promise.resolve(null),
+  ]);
+  if (id !== junkGeneration) return;
+  const notes: string[] = [];
+  const next: CleanItem[] = [];
+  // A source that was stopped or failed keeps the rows it had: stopping a refresh must not make junk disappear.
+  const before = (kind: "rule" | "orphan" | "system") => extras.filter((item) => item.target.type === "junk" && item.target.kind === kind);
+  const stopped = (reason: unknown) => toAppError(reason).code === "E_CANCELLED";
+  if (rules.status === "fulfilled") {
+    next.push(...ruleItems(rules.value, trash));
+    if (rules.value.supported && !rules.value.complete) notes.push("Some app caches couldn’t be fully measured, so sizes may be larger. On a Mac, allow Full Disk Access to see everything");
+  } else {
+    next.push(...before("rule"));
+    if (!stopped(rules.reason)) notes.push(`Couldn’t measure app caches: ${toAppError(rules.reason).message}`);
+  }
+  if (orphans.status === "fulfilled" && orphans.value) next.push(...orphanItems(orphans.value, trash));
+  else if (orphans.status === "rejected") {
+    next.push(...before("orphan"));
+    if (!stopped(orphans.reason)) notes.push(`Couldn’t look for leftovers of removed apps: ${toAppError(orphans.reason).message}`);
+  }
+  if (system.status === "fulfilled" && system.value) next.push(...systemItems(system.value));
+  else if (system.status === "rejected") {
+    next.push(...before("system"));
+    if (!stopped(system.reason)) notes.push(`Couldn’t measure system-wide junk: ${toAppError(system.reason).message}`);
+  }
+  extras = next;
+  const rows = rules.status === "fulfilled" && rules.value.supported ? rules.value.items.filter((item) => item.status !== "unavailable") : [];
+  const newest = rows.map((item) => item.measuredAt).sort().pop();
+  set({ junkBusy: false, junkNote: notes.length ? `${notes.map((note) => note.replace(/\.$/, "")).join(". ")}.` : null,
+    junkMeasured: newest ? { at: newest, cached: rows.every((item) => item.cached) } : rules.status === "rejected" ? snap.junkMeasured : null });
+  applyExtras();
+}
+
+export function ensureJunk(ping: PingResponse | null | undefined, trashLabel: string) {
+  if (!junkLoaded && ping) void loadJunk(ping, trashLabel);
+}
+
+/** After a junk clean-up: drop what was cleaned right away, then measure again (the backend marks its index stale). */
+export function junkCleaned(keys: ReadonlySet<string>) {
+  extras = extras.filter((item) => !keys.has(item.key));
+  removeItems(keys);
+  void loadJunk(junkPing, junkTrash);
+}
+
+/** Clean-up finished: what is really gone leaves the list; when junk was touched it is measured again. */
+export function cleaned(keys: ReadonlySet<string>, junkTouched = [...keys].some((key) => key.startsWith("junk:"))) {
+  if (junkTouched) junkCleaned(keys);
+  else removeItems(keys);
 }

@@ -1,0 +1,166 @@
+/* transfer screens: restyle to the night-sky design (see ../../../fileporter-handover). Presentation only.
+   Text sits on the sky: no cards, no blur. Rows are 64px+ with a thin line below. Sizes are px/% so Cmd +/- zoom works. */
+.fp-sky .content:has(.xfer-ws){overflow:hidden;-webkit-mask-image:none;mask-image:none}
+.fp-sky .content:has(.xfer-ws)>.phead{display:none}
+.fp-sky .content:has(.xfer-ws)>.page-transition{flex:1;min-height:0;display:flex;flex-direction:column}
+.fp-sky .xfer-ws{flex:1;min-height:0;display:flex;flex-direction:column;gap:0}
+.fp-sky .xfer-head{flex:none}
+.fp-sky .xfer-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.fp-sky .xfer-pane>*{flex:1;min-height:0;display:flex;flex-direction:column;max-width:none;gap:0}
+.fp-sky .xfer-back{display:inline-flex;align-items:center;gap:4px;margin:0 0 6px 0;padding:0;border:0;background:none;color:var(--ink-dim);font-size:var(--t-small);font-weight:500;height:28px}
+.fp-sky .xfer-back:hover{color:var(--ink)}
+.fp-sky .xfer-title{margin:0;font-size:var(--t-title);font-weight:600;letter-spacing:-.04em;line-height:1.05;color:var(--ink);overflow-wrap:anywhere}
+.fp-sky .xfer-title.m{font-size:50px}.fp-sky .xfer-title.s{font-size:44px}
+.fp-sky .xfer-title:has(.xfer-badge){display:flex;align-items:center;gap:14px}
+.fp-sky .xfer-badge{flex:none;width:.94em;height:.94em;border-radius:50%;display:grid;place-items:center;color:#07090f;background:var(--done)}
+.fp-sky .xfer-badge.failed{background:var(--failed)}.fp-sky .xfer-badge.stopped{background:var(--neutral)}
+.fp-sky .xfer-sub{margin:10px 0 0;font-size:var(--t-sub);line-height:1.3;color:var(--ink-dim);overflow-wrap:anywhere}
+.fp-sky .xfer-tabs{display:flex;flex-wrap:wrap;gap:4px 20px;margin:20px 0 0}
+.fp-sky .xfer-tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:0 0 6px;font-size:var(--t-section);font-weight:600;color:var(--ink-dim);height:auto;display:inline-flex;gap:6px;align-items:baseline}
+.fp-sky .xfer-tabs button:hover{color:var(--ink)}
+.fp-sky .xfer-tabs button.on{color:var(--ink);border-bottom-color:var(--ink)}
+.fp-sky .xfer-tabs .org-tab-n{background:none;border:0;padding:0;min-width:0;height:auto;color:var(--link);font-size:inherit;font-weight:500}
+
+/* list scrolls, foot follows it and stays at the bottom when the list is long */
+.fp-sky .xfer-section{flex:1;min-height:0;display:flex;flex-direction:column;margin-top:18px}
+/* several requests at once: the page scrolls instead of each one */
+.fp-sky .xfer-view.many{overflow:hidden auto;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.fp-sky .xfer-view.many>.xfer-section{flex:none}
+.fp-sky .xfer-list,.fp-sky .xfer-list.send-pick,.fp-sky .xfer-list.dev-list{display:block;flex:0 1 auto;min-height:0;overflow:hidden auto;margin:0;padding:0;border:0;background:none;border-radius:0;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent);padding-bottom:22px}
+.fp-sky .xfer-foot{flex:none;padding-top:4px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.fp-sky .xfer-btns{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.fp-sky .xfer-note{margin:0;font-size:var(--t-small);color:var(--ink-dim);line-height:1.35;overflow-wrap:anywhere}
+.fp-sky .xfer-note.warn{color:var(--partial)}
+.fp-sky .xfer-foot>.small{margin:0;font-size:var(--t-small);line-height:1.35}
+.fp-sky .xfer-note b{color:var(--ink);font-weight:500}
+.fp-sky .xfer-empty{padding:20px 0;color:var(--ink-dim);font-size:var(--t-sub);text-align:left;background:none;border:0}
+.fp-sky .xfer-empty b{display:block;color:var(--ink);font-size:var(--t-row);font-weight:500}
+.fp-sky .xfer-empty p{margin:4px 0 0}
+.fp-sky .xfer-empty-line{margin:0;padding:14px 0;color:var(--ink-dim);font-size:var(--t-small);border-bottom:1px solid var(--line)}
+.fp-sky .share-live .share-meta,.fp-sky .xfer-note.share-meta{margin:0}
+
+/* rows */
+.fp-sky .xfer-line,.fp-sky .xfer-row{display:flex;align-items:center;gap:16px;width:100%;min-height:var(--row-h);padding:8px 0;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;color:var(--ink);text-align:left;font-size:var(--t-row)}
+.fp-sky .xfer-list>.xfer-line:first-child,.fp-sky .xfer-group>.xfer-line:first-of-type{border-top:0}
+.fp-sky .xfer-line-text,.fp-sky .xfer-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.fp-sky .xfer-line-text b,.fp-sky .xfer-name{font-weight:500;font-size:var(--t-row);line-height:1.2;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fp-sky .xfer-line-text span,.fp-sky .xfer-about{font-size:var(--t-small);color:var(--ink-dim);line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fp-sky .xfer-about{white-space:normal;overflow-wrap:anywhere}
+.fp-sky .xfer-fig{flex:none;font-size:var(--t-row);font-weight:500;font-variant-numeric:tabular-nums;color:var(--ink);text-align:right;white-space:nowrap}
+.fp-sky .xfer-fig.soft{color:var(--ink-dim);font-weight:400}
+.fp-sky .xfer-fig .share-pill{background:none;padding:0;font-size:inherit;font-weight:400;color:inherit}
+.fp-sky .xfer-line.nav{cursor:default}
+.fp-sky .xfer-line:disabled{opacity:.5}
+.fp-sky .xfer-radio{flex:none;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--check-edge);background:var(--check-off);display:inline-grid;place-content:center}
+.fp-sky .xfer-line.radio[aria-checked=true] .xfer-radio{background:var(--accent);border-color:var(--accent)}
+.fp-sky .xfer-line.radio[aria-checked=true] .xfer-radio::after{content:"";width:8px;height:8px;border-radius:50%;background:#fff}
+.fp-sky .xfer-ring{flex:none;width:24px;height:24px;border-radius:50%;display:inline-grid;place-content:center}
+.fp-sky .xfer-ring circle{fill:none;stroke:var(--check-edge);stroke-width:2.2}
+.fp-sky .xfer-ring circle.now{stroke:var(--progress);stroke-width:2.6;transition:stroke-dasharray .2s linear}
+.fp-sky .xfer-ring.done{background:var(--done)}
+.fp-sky .xfer-ring.done::after{content:"";width:5px;height:10px;border:solid #07090f;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+.fp-sky .xfer-ring.fail{background:var(--failed)}
+.fp-sky .xfer-ring.fail::after{content:"×";color:#07090f;font-size:20px;line-height:20px;font-weight:700}
+.fp-sky .xfer-ring.stop{background:var(--neutral)}
+.fp-sky .xfer-ring.stop::after{content:"";width:8px;height:8px;border-radius:2px;background:#07090f}
+.fp-sky .xfer-line-text.wrap span{white-space:normal;overflow-wrap:anywhere}
+.fp-sky .xfer-group{margin-top:8px}
+.fp-sky .xfer-group-title{margin:22px 0 2px;font-size:var(--t-section);font-weight:600;color:var(--ink)}
+.fp-sky .xfer-group-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.fp-sky .xfer-group-head .nd-status{font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .xfer-progress-row{display:flex;align-items:center;gap:23px;margin:0 0 6px}
+.fp-sky .xfer-progress-row .share-bar{flex:1;height:8px;border-radius:4px;background:var(--track)}
+.fp-sky .share-bar i{background:var(--progress)}
+.fp-sky .xfer-progress-row .op-percent{font-size:21px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+
+/* transfer list rows (Outgoing, Incoming, History) */
+.fp-sky .xfer-rows{list-style:none;margin:0;padding:0}
+.fp-sky .xfer-row{display:block;padding:0;min-height:0}
+.fp-sky .xfer-main{display:flex;align-items:center;gap:14px;min-height:calc(var(--row-h) - 1px);padding:8px 0}
+.fp-sky .xfer-ico{flex:none;width:24px;height:24px;border-radius:50%;display:inline-grid;place-items:center;color:#07090f;background:var(--control)}
+.fp-sky .xfer-ico.ok{background:var(--done)}.fp-sky .xfer-ico.err{background:var(--failed)}.fp-sky .xfer-ico.acc{background:var(--waiting)}.fp-sky .xfer-ico.mute{background:var(--neutral)}
+.fp-sky .xfer-ico i{width:8px;height:8px;border-radius:50%;background:#07090f;opacity:.7}
+.fp-sky .xfer-end{flex:none;display:flex;flex-direction:column;align-items:flex-end;text-align:right;font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .xfer-end b{font-size:var(--t-row);font-weight:400;color:var(--ink-dim)}
+.fp-sky .xfer-actions{flex:none;display:flex;gap:8px;align-items:center}
+.fp-sky .xfer-actions.below{padding:0 0 10px 38px}
+.fp-sky .xfer-chev{flex:none;width:28px;height:28px;display:grid;place-items:center;border:0;background:none;color:var(--ink-dim);padding:0}
+.fp-sky .xfer-chev svg{transition:transform .2s}
+.fp-sky .xfer-chev[aria-expanded=true] svg{transform:rotate(180deg)}
+.fp-sky .xfer-progress{display:flex;flex-direction:column;gap:6px;padding:0 0 12px 38px}
+.fp-sky .xfer-progress .share-bar{height:8px;border-radius:4px;background:var(--track)}
+.fp-sky .xfer-ws .share-meta{font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .xfer-ws .share-meta b{color:var(--ink);font-weight:500}
+.fp-sky .xfer-ws .share-meta.err{color:var(--failed-text);padding:0 0 10px 38px;margin:0}
+.fp-sky .xfer-ws .share-meta.warn{color:var(--partial);padding:0 0 10px 38px;margin:0}
+.fp-sky .xfer-detail{padding:0 0 12px 38px;font-size:var(--t-small)}
+.fp-sky .xfer-detail dl,.fp-sky .nd-dl{margin:0;display:flex;flex-direction:column}
+.fp-sky .xfer-detail dl>div,.fp-sky .nd-dl>div{display:flex;justify-content:space-between;gap:16px;padding:6px 0}
+.fp-sky .xfer-detail dt,.fp-sky .nd-dl dt{color:var(--ink-dim)}
+.fp-sky .xfer-detail dd,.fp-sky .nd-dl dd{margin:0;color:var(--ink);text-align:right;min-width:0;overflow-wrap:anywhere}
+.fp-sky .xfer-detail>.btn{margin-top:6px}
+.fp-sky .xfer-skeleton{display:flex;gap:12px;min-height:var(--row-h);align-items:center}
+.fp-sky .xfer-skeleton span{display:block;height:12px;border-radius:6px;background:var(--control-quiet)}
+.fp-sky .xfer-skeleton span:first-child{width:40%}.fp-sky .xfer-skeleton span:last-child{width:25%}
+.fp-sky .xfer-filters{display:flex;gap:8px;align-items:center;margin:14px 0 0;flex:none}
+.fp-sky .xfer-search,.fp-sky .history-search{position:relative;flex:1;min-width:0;display:flex;align-items:center;color:var(--ink-dim)}
+.fp-sky .xfer-search svg{position:absolute;left:12px;pointer-events:none}
+.fp-sky .xfer-search input{width:100%;height:38px;border-radius:19px;padding:0 16px 0 37px;font-size:var(--t-small)}
+.fp-sky .xfer-pop.pop-btn{height:38px;border-radius:19px}
+.fp-sky .xfer-section>.xfer-list>section{display:block}
+
+/* file preview list (selected files, incoming files): plain rows, no thumbnails */
+.fp-sky .xfer-ws .file-grid{display:block;margin:0}
+.fp-sky .xfer-ws .file-card{display:block;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;box-shadow:none;transform:none;min-height:var(--row-h);overflow:visible}
+.fp-sky .xfer-ws .file-card .file-preview{display:none}
+.fp-sky .xfer-ws .file-card-body{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 16px;padding:10px 0;min-height:calc(var(--row-h) - 1px)}
+.fp-sky .xfer-ws .file-card-body .file-name{grid-column:1;grid-row:1;font-size:var(--t-row);font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fp-sky .xfer-ws .file-card-type{grid-column:1;grid-row:2;font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .xfer-ws .file-card-size{grid-column:2;grid-row:1/3;font-size:var(--t-row);font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fp-sky .xfer-ws .file-card-date{display:none}
+.fp-sky .xfer-ws .file-card-extra{grid-column:1/-1;font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .xfer-ws .file-grid .file-card:hover{background:none}
+
+/* buttons / banners inside the column */
+.fp-sky .xfer-ws .op-banner{display:flex;gap:12px;align-items:center;margin:12px 0 0;flex:none;font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .xfer-ws .op-banner-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.fp-sky .xfer-ws .op-banner-body b{color:var(--ink);font-weight:500}
+.fp-sky .xfer-ws .op-banner.err .op-banner-body b{color:var(--failed-text)}
+.fp-sky .xfer-ws .op-dismiss{background:none;border:0;color:var(--ink-dim);font-size:22px;width:28px;height:28px}
+.fp-sky .xfer-ws .banner{margin:12px 0 0}
+.fp-sky .xfer-ws .btn.sm{height:32px}
+
+/* Devices */
+.fp-sky .nd-page{display:flex;flex-direction:column;min-height:0;flex:1}
+.fp-sky .nd-page .xfer-section{margin-top:6px}
+.fp-sky .nd-form{display:flex;flex-direction:column;align-items:stretch;gap:0}
+.fp-sky .nd-field{display:flex;flex:none;flex-direction:row;align-items:center;justify-content:space-between;gap:16px;min-height:var(--row-h);border-bottom:1px solid var(--line);font-size:var(--t-row);font-weight:500;color:var(--ink)}
+.fp-sky .nd-field input[type=text]{width:230px;flex:none;height:32px;border-radius:8px;padding:0 11px}
+.fp-sky .nd-field-port input[type=text]{width:96px}
+.fp-sky .nd-form-error{margin:8px 0;color:var(--failed-text);font-size:var(--t-small)}
+.fp-sky .nd-confirm{display:flex;flex-direction:column;gap:10px;padding:0 0 14px 0;font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .nd-confirm b{color:var(--ink)}
+.fp-sky .nd-self.xfer-line{min-height:var(--row-h)}
+.fp-sky .nd-card.is-new{animation:none}
+.fp-sky .path{font-family:inherit;overflow-wrap:anywhere;white-space:normal}
+
+/* pairing code screen (replaces the old dialog) */
+.fp-sky .pair-scrim{position:absolute;inset:0;z-index:4;pointer-events:none}
+.fp-sky .window:has(.pair-scrim) main{visibility:hidden}
+.fp-sky .pair-screen[role=dialog]{position:absolute;left:var(--col-left);width:var(--col-w);top:calc(var(--bar-h) + var(--col-top));bottom:var(--col-bottom);pointer-events:auto;background:none;box-shadow:none;border-radius:0;display:flex;flex-direction:column;align-items:flex-start;gap:12px;overflow:hidden auto;color:var(--ink)}
+.fp-sky .pair-screen .xfer-back{margin:0 0 -6px;flex:none}
+.fp-sky .pair-screen .xfer-btns{margin-top:18px}
+.fp-sky .pair-code{font-size:108px;font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fp-sky .pair-sub{margin:0;font-size:var(--t-sub);color:var(--ink-dim);line-height:1.3}
+.fp-sky .xfer-detail{padding:0 0 14px 38px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+/* the arrow at the end of a device row; the details open below it */
+.fp-sky .nd-card{position:relative}
+.fp-sky .nd-card .xfer-main{padding-right:42px}
+.fp-sky .nd-details>summary{position:absolute;right:-6px;top:18px;width:28px;height:28px;display:grid;place-items:center;list-style:none;color:var(--ink-dim)}
+.fp-sky .nd-details>summary::-webkit-details-marker,.fp-sky .nd-details>summary::before{display:none}
+.fp-sky .nd-details[open]{padding:0 0 14px 38px}
+.fp-sky .nd-discovery .nd-details[open]{padding-left:0}
+.fp-sky .nd-details[open]>summary svg{transform:rotate(180deg)}
+.fp-sky .nd-details .btn{margin-top:8px}
+.fp-sky .nd-details .nd-dl{font-size:var(--t-small)}
+.fp-sky .xfer-group-head .nd-status::before{display:none}

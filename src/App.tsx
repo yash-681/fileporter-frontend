@@ -15,6 +15,14 @@ import { UnsavedSettingsDialog } from "./components/UnsavedSettingsDialog";
 import { SharingOverlays } from "./components/SharingOverlays";
 import { FutureChip } from "./components/ui";
 import { WindowChrome } from "./components/WindowChrome";
+import { BrainHost } from "./brain/BrainHost";
+import "./styles/tokens.css";
+import "./styles/design.css";
+import "./styles/design-clean.css";
+import "./styles/design-apps.css";
+import "./styles/design-organize.css";
+import "./styles/design-transfer.css";
+import "./styles/design-history.css";
 import { SAMPLE_DUPLICATES, SAMPLE_RULES, SHOW_FUTURE } from "./config";
 import { applyTheme } from "./data/themes";
 import { requestRemoveSelected } from "./lib/removeShortcut";
@@ -24,20 +32,19 @@ import { LiveOverview } from "./pages/LiveOverview";
 import { LiveCleanReview } from "./pages/LiveCleanReview";
 import { LiveApps } from "./pages/Apps";
 import { LiveHistory } from "./pages/LiveHistory";
-import { LiveCategories } from "./pages/LiveCategories";
 import { LiveScan } from "./pages/LiveScan";
 import { LiveSettings } from "./pages/LiveSettings";
-import { LiveDevices } from "./pages/LiveDevices";
 import { TransfersWorkspace } from "./pages/TransfersWorkspace";
-import { LiveDuplicates } from "./pages/LiveDuplicates";
 import { LiveRules } from "./pages/LiveRules";
 import { LiveStorage } from "./pages/LiveStorage";
 import { AppProvider, useApp } from "./state/AppContext";
 import { SharingProvider } from "./state/SharingContext";
+import { leaveSettings, setSettingsReturn, setSettingsReturnFilter } from "./components/settings/nav";
+import type { PageKey } from "./types";
 
-function PageContent() {
+function PageContent({ shown }: { shown: PageKey }) {
   const { state, go } = useApp();
-  // Clean up is a single page now; old jumps to its removed tabs land on Scan's matching view.
+  // Organize is a single page now; old jumps to its removed tabs land on Scan's matching view.
   useEffect(() => {
     if (!isDesktop()) return;
     if (state.page === "duplicates") go("scan", { focus: "duplicates" });
@@ -46,28 +53,35 @@ function PageContent() {
   const settingsOpened = useRef(false);
   const visited = useRef(new Set<string>());
   if (state.page === "settings") settingsOpened.current = true;
-  const organize = isDesktop() && isOrganizePage(state.page);
+  // Settings opens over the current screen: remember its filter, and keep its scroll position when Settings opens or closes.
+  useEffect(() => { if (state.page === "scan") setSettingsReturnFilter(state.scanFilter); }, [state.page, state.scanFilter]);
+  const last = useRef({ page: state.page, shown });
+  useEffect(() => {
+    const before = last.current;
+    last.current = { page: state.page, shown };
+    const content = document.getElementById("content");
+    if (!content || before.page === state.page || before.shown !== shown) return;
+    const top = content.scrollTop;
+    // The shell resets scroll and plays its page animation right after this; nothing behind Settings has changed.
+    queueMicrotask(() => { content.scrollTop = top; content.getAnimations().forEach((animation) => animation.cancel()); });
+  }, [state.page, shown]);
+  const organize = isDesktop() && isOrganizePage(shown);
   const cleanupScope = state.scopes.cleanup;
-  if (organize) visited.current.add(state.page);
+  if (organize) visited.current.add(shown);
   return (
     <>
-      {state.page !== "settings" && !organize && <ActivePageContent />}
-      {/* Clean up: one shared scope for Scan, Plan and Duplicates. Tabs stay mounted once opened, so each keeps its own
-          filters, selection and progress; a new scope remounts them so no result from the previous scope can show. */}
+      {!organize && <ActivePageContent page={shown} />}
+      {/* Organize: one shared scope for Files and Duplicates. The page stays mounted once opened, so it keeps its filters,
+          selection and progress; a new scope remounts it so no result from the previous scope can show. */}
       {isDesktop() && (organize || cleanupScope) && <div className="org-ws" hidden={!organize}>
         <ScopeGate workspace="cleanup">
           <div key={cleanupScope ? `${cleanupScope.kind}:${cleanupScope.folderId ?? ""}` : "none"}>
-            {visited.current.has("scan") && <div className="org-pane" hidden={state.page !== "scan"}><LiveScan /></div>}
-            <div className="org-pane" hidden={state.page !== "categories"}><LiveCategories /></div>
-            {visited.current.has("duplicates") && <div className="org-pane" hidden={state.page !== "duplicates"}><LiveDuplicates /></div>}
+            {visited.current.has("scan") && <div className="org-pane" hidden={shown !== "scan"}><LiveScan /></div>}
           </div>
         </ScopeGate>
       </div>}
-      {settingsOpened.current && (
-        <div className="page-transition" hidden={state.page !== "settings"}>
-          {isDesktop() ? <LiveSettings /> : <SettingsBody />}
-        </div>
-      )}
+      {/* Draws its own window over the app; nothing is added to this column. */}
+      {settingsOpened.current && (isDesktop() ? <LiveSettings /> : <SettingsBody />)}
     </>
   );
 }
@@ -77,36 +91,36 @@ function SettingsBody() {
   return <Body />;
 }
 
-function ActivePageContent() {
-  const { state, go } = useApp();
-  const page = PAGES[state.page];
+function ActivePageContent({ page: pageKey }: { page: PageKey }) {
+  const { go } = useApp();
+  const page = PAGES[pageKey];
   const Body = page.Body;
 
   if (isDesktop()) {
-    const LiveBody = state.page === "overview" ? LiveOverview : state.page === "review" ? LiveCleanReview : state.page === "apps" ? LiveApps : state.page === "scan" ? LiveScan : state.page === "duplicates" ? LiveDuplicates : state.page === "rules" ? LiveRules : state.page === "storage" ? LiveStorage : state.page === "history" ? LiveHistory : state.page === "devices" ? LiveDevices : state.page === "send" || state.page === "transfers" ? TransfersWorkspace : null;
+    const LiveBody = pageKey === "overview" ? LiveOverview : pageKey === "review" ? LiveCleanReview : pageKey === "apps" ? LiveApps : pageKey === "scan" ? LiveScan : pageKey === "rules" ? LiveRules : pageKey === "storage" ? LiveStorage : pageKey === "history" ? LiveHistory : pageKey === "devices" || pageKey === "send" || pageKey === "transfers" ? TransfersWorkspace : null;
     return (
-      <div key={state.page} className="page-transition">
-        {page.future && !LIVE_DESKTOP_PAGES.has(state.page)
+      <div key={pageKey} className="page-transition">
+        {page.future && !LIVE_DESKTOP_PAGES.has(pageKey)
           ? <div className="empty future-empty"><b>{page.title} is coming in a future release</b><p>It isn’t available in this version yet.</p></div>
           : LiveBody ? <LiveBody /> : <div className="empty">This feature is not connected yet. No sample data is shown.</div>}
       </div>
     );
   }
 
-  if ((state.page === "duplicates" && !SAMPLE_DUPLICATES) || (state.page === "rules" && !SAMPLE_RULES)) {
+  if ((pageKey === "duplicates" && !SAMPLE_DUPLICATES) || (pageKey === "rules" && !SAMPLE_RULES)) {
     return <div className="empty">This feature is not available yet.</div>;
   }
 
   if (!page.future || SHOW_FUTURE) {
     return (
-      <div key={state.page} className="page-transition">
+      <div key={pageKey} className="page-transition">
         <Body />
       </div>
     );
   }
 
   return (
-    <div key={state.page} className="page-transition">
+    <div key={pageKey} className="page-transition">
       <div className="futlock">
         <div className="futbody" aria-hidden="true" inert>
           <Body />
@@ -131,8 +145,13 @@ function ActivePageContent() {
 }
 
 function Shell() {
-  const { state, update, modal, closeModal, live, requestShortcut } = useApp();
+  const { state, update, modal, closeModal, live, requestShortcut, go } = useApp();
   const contentRef = useRef<HTMLDivElement>(null);
+  // Settings is a window over the screen it was opened from, which stays visible behind it.
+  const lastPage = useRef<PageKey>("overview");
+  if (state.page !== "settings") lastPage.current = state.page;
+  const shown = state.page === "settings" ? lastPage.current : state.page;
+  useEffect(() => { setSettingsReturn(lastPage.current); }, [state.page]);
 
   useEffect(() => {
     if (!isDesktop()) return;
@@ -169,7 +188,9 @@ function Shell() {
     const el = contentRef.current;
     if (!el || state.navTick === 0) return;
     el.scrollTop = 0;
-    el.focus({ preventScroll: true });
+    // A shortcut such as Cmd+F may already have put the cursor in a field of the new page: leave it there.
+    const active = document.activeElement;
+    if (!active || active === el || !el.contains(active)) el.focus({ preventScroll: true });
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
     }
@@ -187,30 +208,42 @@ function Shell() {
         target?.focus();
         return;
       }
-      if (target?.isContentEditable || target?.matches("input, textarea, select")) return;
+      if (key === ",") {
+        e.preventDefault();
+        if (state.page === "settings") leaveSettings(go); else go("settings");
+        return;
+      }
+      // A tick box keeps the focus after a click (always on Windows) but holds no text, so the shortcuts still work there.
+      if (target?.isContentEditable || target?.matches("textarea, select, input:not([type=checkbox], [type=radio])")) return;
+      // An open dialog may be running a clean-up; leaving the page would hide its progress and Stop button.
+      if (modal || document.querySelector("dialog[open]")) return;
       if (key === "o") {
         e.preventDefault();
         requestShortcut("pickFolder");
       } else if (key === "f") {
         e.preventDefault();
-        requestShortcut("searchFiles");
+        // A page with its own search uses that one; the others go to the file list.
+        const own = [...document.querySelectorAll<HTMLInputElement>("main input[type=search]")].find((el) => el.offsetParent && !el.closest("[inert]"));
+        if (own) { own.focus(); own.select(); } else requestShortcut("searchFiles");
       } else if (key === "z") {
         e.preventDefault();
         requestShortcut("undoLatest");
-      } else if ((key === "backspace" || key === "delete") && !modal && !document.querySelector("dialog[open]")) {
+      } else if ((key === "backspace" || key === "delete") && !modal && state.page !== "settings" && !document.querySelector("dialog[open]")) {
         e.preventDefault();
         requestRemoveSelected();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [modal, closeModal, requestShortcut]);
+  }, [modal, closeModal, requestShortcut, go, state.page]);
 
   const production = isProductionApp();
   // The Mode/Platform switches are prototype tools: the desktop app always runs in normal mode.
   const mode = production || isDesktop() ? "normal" : state.mode;
   return (
-    <div className={`app-shell ${mode}-mode`}>
+    <div className={`app-shell fp-sky ${mode}-mode plat-${state.plat}`}>
+      <BrainHost />
+      <div className="fp-veil" aria-hidden="true" />
       {!production && !isDesktop() && <TopBar />}
       <div className="stage">
         <div className="window">
@@ -221,13 +254,13 @@ function Shell() {
           >
             {mode === "development" && <WindowChrome />}
           </div>
-          <TopNav />
+          <TopNav page={shown} />
           <div className="body">
             <main>
               {isDesktop() && <UpdateBanner />}
-              <div className={`content${state.page === "categories" ? " categories-content" : ""}`} id="content" tabIndex={-1} ref={contentRef}>
-                <PageHeader />
-                <PageContent />
+              <div className={`content${shown === "categories" ? " categories-content" : ""}`} id="content" tabIndex={-1} ref={contentRef}>
+                <PageHeader page={shown} />
+                <PageContent shown={shown} />
               </div>
             </main>
             {!isDesktop() && state.mode === "development" && <SpecPanel />}

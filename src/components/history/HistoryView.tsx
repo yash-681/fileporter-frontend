@@ -1,9 +1,8 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, History as HistoryIcon, Info, RotateCw, Search, SearchX, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, Search, TriangleAlert, Undo2, X } from "lucide-react";
 import "../../styles/history.css";
-import { FILTER_LABELS, groupByDay, relativeTime, type HistoryEntryView, type HistoryFilter } from "./feed";
-import { ENTRY_ICONS, StatusText } from "./icons";
-import { UndoConfirm, type UndoRequest } from "./UndoConfirm";
+import { clockTime, FILTER_LABELS, groupByDay, type HistoryEntryView, type HistoryFilter } from "./feed";
+import { UndoConfirm, type UndoLoader, type UndoRequest } from "./UndoConfirm";
 
 export interface UndoProgress { entryKey: string; text: string; onCancel?: () => void }
 
@@ -27,67 +26,65 @@ export interface HistoryViewProps {
   confirm: UndoRequest | null;
   confirmStarting: boolean;
   onAskUndo: (request: UndoRequest) => void;
+  /** The files that would go back, for the question. */
+  loadUndo: UndoLoader;
   onCancelUndo: () => void;
   onConfirmUndo: (request: UndoRequest) => void;
   onRetryTransfer: (entry: HistoryEntryView) => void;
   retryingKey?: string | null;
+  /** The entry showing its files. */
+  openKey: string | null;
+  onOpen: (key: string | null) => void;
   renderDetail: (entry: HistoryEntryView) => ReactNode;
   notice?: ReactNode;
   footer?: ReactNode;
   headExtra?: ReactNode;
 }
 
+const MARK = { done: "", partial: "warn", failed: "err", undone: "mute", stopped: "mute" } as const;
+
+function Mark({ outcome }: { outcome: HistoryEntryView["outcome"] }) {
+  return (
+    <span className={`history-mark ${MARK[outcome]}`} aria-hidden="true">
+      {outcome === "done" ? <Check size={14} strokeWidth={2.6} /> : outcome === "failed" ? <X size={14} strokeWidth={2.6} />
+        : outcome === "undone" ? <Undo2 size={14} strokeWidth={2.6} /> : outcome === "partial" ? "!" : <i />}
+    </span>
+  );
+}
+
 function Row({ entry, open, onToggle, props, now }: { entry: HistoryEntryView; open: boolean; onToggle: () => void; props: HistoryViewProps; now: number }) {
   const panelId = useId();
-  const reasonId = useId();
-  const Icon = ENTRY_ICONS[entry.icon];
   const busy = props.undoing?.entryKey === entry.key;
   const when = new Date(entry.at);
-  const cantUndo = !entry.undoable && entry.status?.icon === "info" && !!entry.undoReason;
   return (
-    <li className={`history-row${open ? " open" : ""}${entry.undone ? " undone" : ""}`}>
+    <li className={`history-row${open ? " open" : ""}`}>
       <div className="history-line">
-        <button type="button" className="history-main" aria-expanded={open} aria-controls={panelId} onClick={onToggle}
-          aria-describedby={cantUndo ? reasonId : undefined}>
-          <Icon size={17} className="history-icon" aria-hidden="true" />
+        <button type="button" className="history-main" aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
+          <Mark outcome={entry.outcome} />
           <span className="history-text">
             <b>{entry.title}</b>
-            <span>{entry.detail}</span>
+            <span>{entry.outcomeText && `${entry.outcomeText}, `}{entry.detail}, <time dateTime={when.toISOString()} title={when.toLocaleString()}>{clockTime(entry.at, now)}</time></span>
           </span>
-          <time className="history-time" dateTime={when.toISOString()} title={when.toLocaleString()}>{relativeTime(entry.at, now)}</time>
-          <ChevronDown size={15} className="history-chev" aria-hidden="true" />
         </button>
-        <div className="history-end">
-          {busy ? <>
-            <span className="history-status mut" role="status"><span className="history-spinner" aria-hidden="true" /><span>{props.undoing?.text}</span></span>
-            {props.undoing?.onCancel && <button type="button" className="btn sm" onClick={props.undoing.onCancel} aria-label={`Stop undoing ${entry.title}`}>Stop</button>}
-          </>
-            : entry.undoable ? (
-              <button type="button" className="btn sm history-undo" disabled={!!props.undoing || props.confirmStarting}
-                aria-label={`Undo ${entry.title}`} onClick={() => props.onAskUndo({ entryKey: entry.key, title: entry.title })}>
-                <Undo2 size={14} aria-hidden="true" />Undo
-              </button>
-            ) : cantUndo ? (
-              <button type="button" className="history-cant" aria-expanded={open} aria-controls={panelId} onClick={onToggle}
-                aria-label={`Can’t undo ${entry.title}. ${open ? "Hide" : "Show"} why`}>
-                <Info size={14} aria-hidden="true" />Can’t undo
-              </button>
-            ) : entry.status ? <StatusText status={entry.status} /> : null}
-          {entry.retryLabel && (
-            <button type="button" className="btn sm" disabled={props.retryingKey === entry.key} onClick={() => props.onRetryTransfer(entry)}
-              aria-label={`${entry.retryLabel}: ${entry.title}`}>
-              <RotateCw size={13} aria-hidden="true" />{props.retryingKey === entry.key ? "Starting…" : entry.retryLabel}
-            </button>
-          )}
-        </div>
+        {busy || entry.running ? (
+          <span className="history-status" role="status"><span className="history-spinner" aria-hidden="true" />{busy ? props.undoing?.text : "In progress"}</span>
+        ) : entry.undoable && (
+          <button type="button" className="btn sm" disabled={!!props.undoing || props.confirmStarting}
+            aria-label={`Undo ${entry.title}`} onClick={() => props.onAskUndo({ entryKey: entry.key, title: entry.title, detail: entry.detail })}>Undo</button>
+        )}
+        {busy && props.undoing?.onCancel && <button type="button" className="btn sm" onClick={props.undoing.onCancel} aria-label={`Stop undoing ${entry.title}`}>Stop</button>}
+        {entry.retryLabel && (
+          <button type="button" className="btn sm" disabled={props.retryingKey === entry.key} onClick={() => props.onRetryTransfer(entry)}
+            aria-label={`${entry.retryLabel}: ${entry.title}`}>
+            {props.retryingKey === entry.key ? "Starting…" : entry.retryLabel}
+          </button>
+        )}
+        <button type="button" className="history-chev" tabIndex={-1} aria-hidden="true" onClick={onToggle}><ChevronDown size={18} /></button>
       </div>
-      {cantUndo && !open && <span id={reasonId} className="sr">{entry.undoReason}</span>}
       {open && (
         <div id={panelId} className="history-panel" role="region" aria-label={`Details: ${entry.title}`}>
-          {!entry.undoable && entry.undoReason && (
-            <p className="history-reason" id={reasonId}><Info size={14} aria-hidden="true" /><span><b>Can’t undo.</b> {entry.undoReason}</span></p>
-          )}
           {props.renderDetail(entry)}
+          {!entry.undoable && entry.undoReason && <p className="history-reason"><span>Can’t undo</span><span>{entry.undoReason}</span></p>}
         </div>
       )}
     </li>
@@ -95,8 +92,7 @@ function Row({ entry, open, onToggle, props, now }: { entry: HistoryEntryView; o
 }
 
 export function HistoryView(props: HistoryViewProps) {
-  const { entries, error, filter, query } = props;
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const { entries, error, filter, query, openKey } = props;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -110,15 +106,15 @@ export function HistoryView(props: HistoryViewProps) {
   if (error && !entries?.length) {
     body = (
       <div className="history-state" role="alert">
-        <TriangleAlert size={28} aria-hidden="true" />
         <b>Couldn’t load your history</b>
         <span>{error}</span>
-        <button type="button" className="btn" onClick={props.onRetry}>Try again</button>
+        <button type="button" className="btn" onClick={props.onRetry}>Try Again</button>
       </div>
     );
   } else if (!entries) {
     body = (
-      <div className="history-skeleton" aria-busy="true" aria-label="Loading history">
+      <div className="history-skeleton" role="status" aria-busy="true" aria-label="Loading history">
+        <span className="sr">Loading history…</span>
         <span className="history-day-skel" />
         {Array.from({ length: 6 }, (_, index) => <div key={index} className="history-skel-row"><i /><span><em /><em /></span></div>)}
       </div>
@@ -126,14 +122,12 @@ export function HistoryView(props: HistoryViewProps) {
   } else if (!entries.length) {
     body = filtered ? (
       <div className="history-state">
-        <SearchX size={28} aria-hidden="true" />
         <b>No matching activity</b>
         <span>Try another search or filter.</span>
-        <button type="button" className="btn" onClick={clear}>Clear filters</button>
+        <button type="button" className="btn" onClick={clear}>Clear Filters</button>
       </div>
     ) : (
       <div className="history-state">
-        <HistoryIcon size={28} aria-hidden="true" />
         <b>No history yet</b>
         <span>Cleanups, moves and transfers show up here, and most can be undone.</span>
       </div>
@@ -147,7 +141,7 @@ export function HistoryView(props: HistoryViewProps) {
             <ul className="history-list">
               {group.entries.map((entry) => (
                 <Row key={entry.key} entry={entry} now={now} props={props} open={openKey === entry.key}
-                  onToggle={() => setOpenKey((key) => key === entry.key ? null : entry.key)} />
+                  onToggle={() => props.onOpen(openKey === entry.key ? null : entry.key)} />
               ))}
             </ul>
           </section>
@@ -155,13 +149,13 @@ export function HistoryView(props: HistoryViewProps) {
         {error && (
           <p className="history-inline-error" role="alert">
             <TriangleAlert size={14} aria-hidden="true" /><span>Couldn’t load older entries. {error}</span>
-            <button type="button" className="btn sm" onClick={props.onLoadMore}>Try again</button>
+            <button type="button" className="btn sm" onClick={props.onLoadMore}>Try Again</button>
           </p>
         )}
         {props.hasMore && !error && (
           <div className="history-load-more">
             <button type="button" className="btn sm" disabled={props.loadingMore} onClick={props.onLoadMore}>
-              {props.loadingMore ? "Loading…" : "Show older activity"}
+              {props.loadingMore ? "Loading…" : "Show Older Activity"}
             </button>
           </div>
         )}
@@ -179,25 +173,24 @@ export function HistoryView(props: HistoryViewProps) {
         {props.headExtra}
       </header>
       {props.notice}
+      <div className="history-chips" role="group" aria-label="Show">
+        {props.filters.map((key) => (
+          <button key={key} type="button" className={`history-chip${filter === key ? " on" : ""}`} aria-pressed={filter === key}
+            onClick={() => props.onFilter(key)}>{FILTER_LABELS[key]}</button>
+        ))}
+      </div>
       <div className="history-tools" role="search">
         <label className="history-search">
-          <Search size={14} aria-hidden="true" />
+          <Search size={18} aria-hidden="true" />
           <input type="search" placeholder="Search history" aria-label="Search history" value={query}
             onChange={(e) => props.onQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); props.onQuery(""); } }} />
-          {query && <button type="button" className="history-search-clear" aria-label="Clear search" onClick={() => props.onQuery("")}><X size={13} aria-hidden="true" /></button>}
+          {query && <button type="button" className="history-search-clear" aria-label="Clear search" onClick={() => props.onQuery("")}><X size={14} aria-hidden="true" /></button>}
         </label>
-        <div className="history-chips" role="group" aria-label="Show">
-          {props.filters.map((key) => (
-            <button key={key} type="button" className={`history-chip${filter === key ? " on" : ""}`} aria-pressed={filter === key}
-              onClick={() => props.onFilter(key)}>{FILTER_LABELS[key]}</button>
-          ))}
-        </div>
       </div>
       <p className="sr" role="status">{entries && filtered ? `${entries.length.toLocaleString()} ${entries.length === 1 ? "entry" : "entries"} shown` : ""}</p>
-      <div className="history-body" aria-busy={!entries && !error}>{body}</div>
-      {props.footer}
-      <UndoConfirm request={props.confirm} starting={props.confirmStarting} onCancel={props.onCancelUndo} onConfirm={props.onConfirmUndo} />
+      <div className="history-body" aria-busy={!entries && !error}>{body}{props.footer}</div>
+      <UndoConfirm request={props.confirm} starting={props.confirmStarting} load={props.loadUndo} onCancel={props.onCancelUndo} onConfirm={props.onConfirmUndo} />
     </div>
   );
 }

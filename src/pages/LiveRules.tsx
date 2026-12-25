@@ -1,43 +1,68 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, ChevronUp, ChevronsUpDown, X } from "lucide-react";
+import { OrganizeHead } from "../components/ScopeGate";
 import type { AppError } from "@bindings/AppError";
 import type { ConflictPolicy } from "@bindings/ConflictPolicy";
+import type { FileKind } from "@bindings/FileKind";
 import type { GrantedFolder } from "@bindings/GrantedFolder";
+import type { OperationItem } from "@bindings/OperationItem";
 import type { Rule } from "@bindings/Rule";
 import type { RuleAction } from "@bindings/RuleAction";
 import type { RuleCondition } from "@bindings/RuleCondition";
 import type { RuleMatch } from "@bindings/RuleMatch";
 import type { RuleSuggestion } from "@bindings/RuleSuggestion";
 import type { RuleTrigger } from "@bindings/RuleTrigger";
-import type { ScanSummary } from "@bindings/ScanSummary";
 import { api } from "../backend/api";
 import { toAppError } from "../backend/call";
 import { onBackendEvent } from "../backend/events";
-import { ArrowDown, ArrowUp, Pencil, Power, Trash2 } from "lucide-react";
-import { RowMenu } from "../components/RowMenu";
 import { hasCommand } from "../backend/features";
-import { errorDetail } from "../lib/duplicates";
-import { saveUsesExistingFolder, subfolderNames, uniqueFolderName, usesExistingFolder } from "../lib/ruleRun";
+import { useConflictPolicy } from "../backend/organizeCounts";
 import { scanFolder, scanLocations } from "../backend/scans";
+import { Busy } from "../components/Busy";
+import { CATEGORY_LABELS } from "../lib/categoryFiles";
+import { cx } from "../lib/cx";
+import { errorDetail } from "../lib/duplicates";
 import { fmt } from "../lib/format";
+import { leftReason } from "../components/organize/planText";
+import { requestSettingsSection } from "../components/settings/nav";
+import { saveUsesExistingFolder, subfolderNames, uniqueFolderName, usesExistingFolder } from "../lib/ruleRun";
 import { useApp } from "../state/AppContext";
-import { PlanCard, PlanStatus, usePlanFlow } from "./LivePlan";
+import { PlanRing, PlanScreen, PlanStatus, PlanTitle, readOutcome, usePlanFlow } from "./LivePlan";
 
-type CondType = Exclude<RuleCondition["type"], "kind">;
-const COND: Record<CondType, { label: string; hint: string; list: boolean }> = {
-  nameContains: { label: "name contains", hint: "invoice, receipt", list: true },
-  nameStartsWith: { label: "name starts with", hint: "Screenshot", list: true },
-  extension: { label: "extension is", hint: "dmg, exe, msi", list: true },
-  olderThan: { label: "is older than (days)", hint: "30", list: false },
-  largerThan: { label: "is larger than (MB)", hint: "100", list: false },
+type CondType = RuleCondition["type"];
+const COND: Record<CondType, { label: string; hint: string }> = {
+  nameContains: { label: "Name contains", hint: "invoice, receipt" },
+  nameStartsWith: { label: "Name starts with", hint: "Screenshot" },
+  extension: { label: "Extension is", hint: "dmg, exe, msi" },
+  kind: { label: "Type is", hint: "" },
+  olderThan: { label: "Older than", hint: "days" },
+  largerThan: { label: "Larger than", hint: "MB" },
 };
+const KINDS = Object.keys(CATEGORY_LABELS) as FileKind[];
 
 function condText(c: RuleCondition) {
   switch (c.type) {
-    case "olderThan": return `Older than ${c.days} days`;
+    case "olderThan": return `Older than ${c.days} ${c.days === 1 ? "day" : "days"}`;
     case "largerThan": return `Larger than ${fmt(c.bytes)}`;
-    case "kind": return `Kind is ${c.values.join(", ")}`;
-    default: return `${COND[c.type].label[0].toUpperCase()}${COND[c.type].label.slice(1)} “${c.values.join(", ")}”`;
+    case "kind": return `Type is ${c.values.map((value) => CATEGORY_LABELS[value]).join(" or ")}`;
+    default: return `${COND[c.type].label} "${c.values.join('", "')}"`;
   }
+}
+
+/** One condition as the editor holds it. An untouched one is saved exactly as it was. */
+interface CondDraft { type: CondType; value: string; original?: RuleCondition }
+function condDraft(c: RuleCondition): CondDraft {
+  return { type: c.type, original: c, value: "values" in c ? c.values.join(", ") : c.type === "olderThan" ? String(c.days) : String(c.bytes / 1e6) };
+}
+function condSave({ type, value, original }: CondDraft): RuleCondition | null {
+  if (original && original.type === type && condDraft(original).value === value) return original;
+  if (type === "olderThan" || type === "largerThan") {
+    const number = Number(value);
+    if (!value.trim() || !Number.isFinite(number) || number < 0) return null;
+    return type === "olderThan" ? { type, days: Math.floor(number) } : number > 0 ? { type, bytes: Math.round(number * 1e6) } : null;
+  }
+  const values = value.split(",").map((part) => part.trim()).filter(Boolean);
+  return !values.length ? null : type === "kind" ? { type, values: values as FileKind[] } : { type, values };
 }
 
 export function triggerText(t: RuleTrigger) {
@@ -45,109 +70,112 @@ export function triggerText(t: RuleTrigger) {
 }
 
 function actText(a: RuleAction, folders: GrantedFolder[]) {
-  if (a.type === "rename") return `Rename to “${a.pattern}”`;
+  if (a.type === "rename") return `Rename using ${a.pattern}`;
   const f = folders.find((x) => x.id === a.destFolderId);
-  return `${a.type === "copy" ? "Copy" : "Move"} to ${[f ? f.displayName : "(folder removed)", ...a.destination].join(" › ")}`;
+  return `${a.type === "copy" ? "Copy" : "Move"} to ${[f ? f.displayName : "a folder that was removed", ...a.destination].join("/")}`;
 }
 
 const ADD_FOLDER = "__add_folder__";
+const parts = (text: string) => text.split(/\s*[/›\\]\s*/).filter(Boolean);
 
-function RuleEditor({ rule, folders, scanFolderId, onSaved, onClose }: {
-  rule: Rule | null; folders: GrantedFolder[]; scanFolderId?: string; onSaved: () => void; onClose: () => void;
-}) {
-  const first = rule?.conditions[0];
-  const startType: CondType = first && first.type !== "kind" ? first.type : "nameContains";
-  const startValue = !first ? "" : "values" in first ? first.values.join(", ") : first.type === "olderThan" ? String(first.days) : String(Math.round(first.bytes / 1e6));
+function Pop({ children, ...select }: { children: ReactNode } & React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return <span className="org-pop"><select {...select}>{children}</select><ChevronsUpDown size={16} aria-hidden="true" /></span>;
+}
+
+const STEPS = [["Name it", "So you can find it later"], ["Which files", "Only files that match are touched"], ["What to do", "With every file that matches"], ["When to run", "You can also run it by hand"]];
+
+/** New or existing rule, one question at a time. */
+function RuleEditor({ rule, folders, onSaved, onClose }: { rule: Rule | null; folders: GrantedFolder[]; onSaved: (name: string) => void; onClose: () => void }) {
   const action = rule?.action;
+  const [step, setStep] = useState(0);
   const [name, setName] = useState(rule?.name ?? "");
-  const [type, setType] = useState<CondType>(startType);
-  const [value, setValue] = useState(startValue);
+  const [match, setMatch] = useState<RuleMatch>(rule?.match ?? "all");
+  const [conditions, setConditions] = useState<CondDraft[]>(rule?.conditions.length ? rule.conditions.map(condDraft) : [{ type: "nameContains", value: "" }]);
   const [act, setAct] = useState<RuleAction["type"]>(action?.type ?? "move");
   const [granted, setGranted] = useState(folders);
   const usable = granted.filter((f) => f.available);
-  const [folderId, setFolderId] = useState(action && action.type !== "rename" ? action.destFolderId : scanFolderId ?? usable[0]?.id ?? "");
+  const [folderId, setFolderId] = useState(action && action.type !== "rename" ? action.destFolderId : usable[0]?.id ?? "");
   const [dest, setDest] = useState(action && action.type !== "rename" ? action.destination.join(" / ") : "");
   const [useExisting, setUseExisting] = useState(usesExistingFolder(rule?.id));
-  const destName = dest.split(/\s*[/›\\]\s*/).filter(Boolean).pop() ?? "";
   const [pattern, setPattern] = useState(action?.type === "rename" ? action.pattern : "{date} {name}");
-  const [match, setMatch] = useState<RuleMatch>(rule?.match ?? "all");
-  const [triggerType, setTriggerType] = useState<RuleTrigger["type"]>(rule?.trigger.type ?? "manual");
+  const [trigger, setTrigger] = useState<RuleTrigger["type"]>(rule?.trigger.type ?? "manual");
   const [time, setTime] = useState(rule?.trigger.type === "daily" ? rule.trigger.time : "09:00");
   const [error, setError] = useState<AppError | null>(null);
   const [saving, setSaving] = useState(false);
+  const destName = parts(dest).pop() ?? "";
+  const saved = conditions.map(condSave);
+  const ready = [!!name.trim(), saved.every(Boolean), act === "rename" ? !!pattern.trim() : !!folderId, true][step];
+  const patch = (index: number, next: Partial<CondDraft>) => setConditions((all) => all.map((item, at) => at === index ? { ...item, ...next } : item));
 
   const save = async () => {
     setError(null);
-    const condition: RuleCondition = COND[type].list
-      ? { type: type as "nameContains" | "nameStartsWith" | "extension", values: value.split(",").map((v) => v.trim()).filter(Boolean) }
-      : type === "olderThan" ? { type, days: Math.max(0, parseInt(value, 10) || 0) } : { type: "largerThan", bytes: Math.round((parseFloat(value) || 0) * 1e6) };
-    const nextAction: RuleAction = act === "rename"
-      ? { type: "rename", pattern }
-      : { type: act, destFolderId: folderId, destination: dest.split(/\s*[/›\\]\s*/).filter(Boolean) };
-    // Keep any extra conditions the rule already had (the editor shows the first).
-    const conditions = [condition, ...(rule?.conditions.slice(1) ?? [])];
-    const trigger: RuleTrigger = triggerType === "daily" ? { type: "daily", time } : { type: triggerType };
     setSaving(true);
     try {
-      const saved = await api.rulesSave({ ...(rule?.id ? { id: rule.id } : {}), name: name.trim(), enabled: rule?.enabled ?? true, match, conditions, action: nextAction, trigger, order: rule?.order ?? 0 });
-      if (saved.id) saveUsesExistingFolder(saved.id, useExisting);
-      onSaved();
+      const done = await api.rulesSave({ ...(rule?.id ? { id: rule.id } : {}), name: name.trim(), enabled: rule?.enabled ?? true, match, conditions: saved as RuleCondition[],
+        action: act === "rename" ? { type: "rename", pattern } : { type: act, destFolderId: folderId, destination: parts(dest) },
+        trigger: trigger === "daily" ? { type: "daily", time } : { type: trigger }, order: rule?.order ?? 0 });
+      if (done.id) saveUsesExistingFolder(done.id, useExisting);
+      onSaved(name.trim());
     } catch (e) {
       setError(toAppError(e));
-    } finally {
       setSaving(false);
     }
   };
+  const next = () => { if (!ready) return; if (step < 3) setStep(step + 1); else void save(); };
 
-  return (
-    <section className="rule-editor" aria-label={rule ? "Edit rule" : "New rule"}>
-      <div className="rule-editor-head"><h3>{rule ? "Edit rule" : "New rule"}</h3><span className="small muted">Every rule is previewed before anything moves.</span></div>
-      <div className="rule-section"><span className="rule-step">1</span><div className="rule-section-body"><div className="fld"><label htmlFor="rule-name">Name</label><input id="rule-name" type="text" value={name} placeholder="e.g. Receipts to Finance" onChange={(e) => setName(e.target.value)} /></div></div></div>
-      <div className="rule-section"><span className="rule-step">2</span><div className="rule-section-body"><div className="fld"><label htmlFor="rule-cond">Which files</label><div className="row">
-        <select id="rule-cond" value={type} onChange={(e) => setType(e.target.value as CondType)}>{Object.entries(COND).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}</select>
-        <input type="text" aria-label="Condition value" value={value} placeholder={COND[type].hint} onChange={(e) => setValue(e.target.value)} />
-      </div>{(rule?.conditions.length ?? 0) > 1 && <><p className="small muted">This rule has {rule!.conditions.length - 1} more condition(s), which are kept.</p>
-        <label className="row small">Match <select aria-label="How conditions combine" value={match} onChange={(e) => setMatch(e.target.value as RuleMatch)}><option value="all">all conditions</option><option value="any">any condition</option></select></label></>}</div></div></div>
-      <div className="rule-section"><span className="rule-step">3</span><div className="rule-section-body"><div className="fld"><label htmlFor="rule-act">What to do</label><select id="rule-act" value={act} onChange={(e) => setAct(e.target.value as RuleAction["type"])}><option value="move">Move to</option><option value="copy">Copy to</option><option value="rename">Rename using pattern</option></select></div>
-      {act !== "rename"
-        ? <div className="fld"><label htmlFor="rule-folder">Destination</label><div className="row">
-            <select id="rule-folder" aria-label="Destination folder" value={folderId} onChange={(e) => {
-              if (e.target.value !== ADD_FOLDER) { setFolderId(e.target.value); return; }
-              api.foldersGrant({ title: "Choose a destination folder" }).then(({ folder }) => {
-                if (!folder) return;
-                setGranted((items) => [...items.filter((item) => item.id !== folder.id), folder]);
-                setFolderId(folder.id);
-              }).catch((err: unknown) => setError(toAppError(err)));
-            }}>
-              {!usable.length && <option value="">Choose a folder…</option>}
-              {usable.map((f) => <option key={f.id} value={f.id}>{f.displayName}</option>)}
-              <option value={ADD_FOLDER}>Choose another folder…</option>
-            </select>
-            <span className="muted">›</span>
-            <input type="text" className="flex-1 min-w-[220px]" aria-label="Folder to move files into" value={dest} placeholder="Folder name, e.g. T or Finance / Receipts" onChange={(e) => setDest(e.target.value)} />
-            <label className="row small rule-existing" title="What happens when this folder is already there">
-              <input type="checkbox" checked={useExisting} disabled={!destName} onChange={(e) => setUseExisting(e.target.checked)} /> Use existing folder if it’s already there
-            </label>
-          </div>
-          <p className="field-hint">{!destName
-            ? "Type a folder name to move files into a folder inside the destination."
-            : useExisting
-              ? `If “${destName}” already exists, files are moved into it; otherwise it’s created.`
-              : `A new folder is created each time the rule runs (“${destName}”, or “${destName} (2)” if that name is taken), and the files are moved into it.`}</p>
-          {destName && !useExisting && triggerType !== "manual" && <p className="field-hint">Automatic runs (when files change or daily) still use the existing folder until the backend supports this option. Use “Run on all folders” to create a new one.</p>}</div>
-        : <div className="fld"><label htmlFor="rule-pattern">Pattern</label><input id="rule-pattern" type="text" value={pattern} onChange={(e) => setPattern(e.target.value)} /><p className="small muted">Use {"{name}"}, {"{ext}"}, {"{date}"} (yyyy-mm-dd) and {"{n}"} (1, 2, 3…). The extension is kept if you leave out {"{ext}"}.</p></div>}
-      </div></div>
-      <div className="rule-section"><span className="rule-step">4</span><div className="rule-section-body"><div className="fld"><label htmlFor="rule-trigger">When to run</label><div className="row">
-        <select id="rule-trigger" value={triggerType} onChange={(e) => setTriggerType(e.target.value as RuleTrigger["type"])}><option value="manual">Only when I preview it</option><option value="onChange">When files change</option><option value="daily">Every day at</option></select>
-        {triggerType === "daily" && <input type="time" aria-label="Time of day" value={time} onChange={(e) => setTime(e.target.value)} />}
-      </div>{triggerType !== "manual" && <p className="small muted">Triggered rules rescan the folder and only suggest changes. You still review and apply them.</p>}
-      {error && errorDetail(error, "field") === "trigger" && <p className="small" role="alert" style={{ color: "var(--err)" }}>Enter a time like 09:00.</p>}</div></div></div>
-      {error && <div className="op-banner err" role="alert"><div className="op-banner-body"><span>{error.message}</span></div></div>}
-      <div className="rule-editor-foot"><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={saving || !name.trim()} onClick={() => { void save(); }}>{saving ? "Saving…" : "Save rule"}</button></div>
-    </section>
-  );
+  return <form className="org-plan" aria-label={rule ? "Edit rule" : "New rule"} onSubmit={(e) => { e.preventDefault(); next(); }}>
+    <button type="button" className="org-back" onClick={() => { if (step) setStep(step - 1); else onClose(); }}><ChevronLeft size={18} aria-hidden="true" /><span>Back</span></button>
+    <PlanTitle key={step}>{STEPS[step][0]}</PlanTitle>
+    <p className="org-sub">Step {step + 1} of 4. {STEPS[step][1]}</p>
+    <div className="org-rows plan-rows org-form">
+      {step === 0 && <label className="org-field"><b>Rule name</b><input type="text" aria-label="Rule name" autoFocus value={name} placeholder="Invoices to Finance" onChange={(e) => setName(e.target.value)} /></label>}
+      {step === 1 && <>
+        <label className="org-field"><b>Match</b><Pop aria-label="Match" value={match} onChange={(e) => setMatch(e.target.value as RuleMatch)}><option value="all">All of these</option><option value="any">Any of these</option></Pop></label>
+        {conditions.map((item, index) => <div key={index} className="org-cond">
+          <div className="org-field"><b>Look at</b>
+            <Pop aria-label="Look at" value={item.type} onChange={(e) => patch(index, { type: e.target.value as CondType, value: "" })}>{Object.entries(COND).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}</Pop>
+            {conditions.length > 1 && <button type="button" className="org-chev" aria-label="Remove this condition" onClick={() => setConditions((all) => all.filter((_, at) => at !== index))}><X size={18} aria-hidden="true" /></button>}</div>
+          {item.type === "kind" ? <div className="scn-chips" role="group" aria-label="Types">{KINDS.map((kind) => {
+            const values = item.value.split(", ").filter(Boolean);
+            const on = values.includes(kind);
+            return <button key={kind} type="button" className={cx("scn-chip", on && "on")} aria-pressed={on} onClick={() => patch(index, { value: (on ? values.filter((value) => value !== kind) : [...values, kind]).join(", ") })}>{CATEGORY_LABELS[kind]}</button>;
+          })}</div>
+            : <label className="org-field"><b>Value</b><input type="text" aria-label="Value" value={item.value} placeholder={COND[item.type].hint} onChange={(e) => patch(index, { value: e.target.value })} />
+              {(item.type === "olderThan" || item.type === "largerThan") && <span className="org-unit">{COND[item.type].hint}</span>}</label>}
+        </div>)}
+        <button type="button" className="org-link" onClick={() => setConditions((all) => [...all, { type: "nameContains", value: "" }])}>Add Condition</button>
+      </>}
+      {step === 2 && <>
+        <label className="org-field"><b>Action</b><Pop aria-label="Action" value={act} onChange={(e) => setAct(e.target.value as RuleAction["type"])}><option value="move">Move to</option><option value="copy">Copy to</option><option value="rename">Rename using</option></Pop></label>
+        {act === "rename" ? <><label className="org-field"><b>Pattern</b><input type="text" aria-label="Pattern" value={pattern} placeholder="{date} {name}" onChange={(e) => setPattern(e.target.value)} /></label>
+          <p className="org-fact">Use {"{name}"}, {"{date}"} (year-month-day), {"{n}"} (1, 2, 3) and {"{ext}"}. The extension stays when you leave {"{ext}"} out.</p></> : <>
+          <label className="org-field"><b>Folder</b><Pop aria-label="Destination folder" value={folderId} onChange={(e) => {
+            if (e.target.value !== ADD_FOLDER) { setFolderId(e.target.value); return; }
+            api.foldersGrant({ title: "Choose a destination folder" }).then(({ folder }) => {
+              if (!folder) return;
+              setGranted((items) => [...items.filter((item) => item.id !== folder.id), folder]);
+              setFolderId(folder.id);
+            }).catch((err: unknown) => setError(toAppError(err)));
+          }}>
+            {!usable.some((f) => f.id === folderId) && <option value={folderId}>{folderId ? "Folder no longer available" : "Choose a folder…"}</option>}
+            {usable.map((f) => <option key={f.id} value={f.id}>{f.displayName}</option>)}<option value={ADD_FOLDER}>Another folder…</option></Pop></label>
+          <label className="org-field"><b>Folder inside it</b><input type="text" aria-label="Folder to move files into" value={dest} placeholder="Finance / Receipts" onChange={(e) => setDest(e.target.value)} /></label>
+          {destName && <div className="org-field"><b>Use the folder if it’s already there<span>{useExisting ? "It is created when it isn’t" : `Otherwise each run makes a new one, like “${destName} (2)”`}</span></b>
+            <button type="button" className={cx("toggle", useExisting && "on")} role="switch" aria-checked={useExisting} aria-label="Use the folder if it’s already there" onClick={() => setUseExisting(!useExisting)} /></div>}
+          {destName && !useExisting && <p className="org-fact">Runs that start by themselves still use the existing folder.</p>}</>}
+      </>}
+      {step === 3 && <div role="radiogroup" aria-label="When to run">{([["manual", "Manually"], ["onChange", "When files change"], ["daily", "Daily at"]] as const).map(([value, label]) =>
+        <div key={value} className="org-field"><label className="org-radio"><input type="radio" name="rule-trigger" checked={trigger === value} onChange={() => setTrigger(value)} /><b>{label}</b></label>
+          {value === "daily" && <input type="time" aria-label="Time of day" value={time} disabled={trigger !== "daily"} onChange={(e) => setTime(e.target.value)} />}</div>)}</div>}
+    </div>
+    <div className="org-btns"><button type="submit" className="btn pri" disabled={!ready || saving}>{step < 3 ? "Next" : saving ? "Saving…" : "Save Rule"}</button><button type="button" className="btn" onClick={onClose}>Cancel</button></div>
+    {step === 3 && trigger !== "manual" && <p className="org-fact">A run that starts by itself only suggests changes. You still review them here.</p>}
+    {error && <p className="org-fact err" role="alert">{errorDetail(error, "field") === "trigger" ? "Enter a time like 09:00." : error.message}</p>}
+  </form>;
 }
 
+/** What a run did in one folder. */
+interface FolderResult { folder: string; text: string; state: "done" | "left" | "failed" | "waiting"; operationId?: string; moved?: boolean; left?: OperationItem[] }
 interface RuleRun {
   rule: Rule;
   /** The rule previewed; a hidden copy when files go into a new folder. */
@@ -155,33 +183,44 @@ interface RuleRun {
   temp: boolean;
   folders: GrantedFolder[];
   index: number;
-  results: string[];
+  results: FolderResult[];
+  note?: string;
+  finished?: boolean;
+  /** Stopped by the user while files were moving. */
+  stopped?: boolean;
 }
 
 export function LiveRules() {
-  const { state, toast, go } = useApp();
+  const { state, toast, go, requestShortcut } = useApp();
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [folders, setFolders] = useState<GrantedFolder[]>([]);
-  const [scan, setScan] = useState<ScanSummary | null>(null);
-  const [policy, setPolicy] = useState<ConflictPolicy>("keepBoth");
+  const policy: ConflictPolicy = useConflictPolicy(state.page === "settings") ?? "keepBoth";
   const [editing, setEditing] = useState<Rule | "new" | null>(null);
-  const [deleting, setDeleting] = useState<Rule | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<RuleSuggestion[]>([]);
+  const [reviewing, setReviewing] = useState<string | null>(null);
   const [lastRuns, setLastRuns] = useState<Record<string, string>>({});
-  const [applying, setApplying] = useState<string | null>(null);
   const [run, setRun] = useState<RuleRun | null>(null);
   const [runStatus, setRunStatus] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const runRef = useRef<RuleRun | null>(null);
   runRef.current = run;
   const scanCache = useRef(new Map<string, string>());
-  const advance = (note: string) => setRun((current) => current && { ...current, index: current.index + 1, results: [...current.results, note] });
+  const advance = (result: FolderResult) => setRun((current) => current && !current.finished ? { ...current, index: current.index + 1, results: [...current.results, result] } : current);
   const flow = usePlanFlow((result) => {
-    if (applying) setSuggestions((items) => items.filter((item) => item.planId !== applying));
-    setApplying(null);
     const current = runRef.current;
-    if (current) advance(`${current.folders[current.index]?.displayName}: ${result.detail}`);
-    else if (result.status !== "completed") toast(`Rule finished: ${result.status}`);
+    if (!current || current.finished) {
+      if (result.succeeded) setSuggestions((items) => items.filter((item) => item.planId !== reviewing));
+      return;
+    }
+    const folder = current.folders[current.index].displayName;
+    const behind = result.failed + result.skipped;
+    const item: FolderResult = { folder, operationId: result.operationId, moved: result.succeeded > 0, text: result.detail || `${result.succeeded.toLocaleString()} done`,
+      state: behind ? (result.succeeded ? "left" : "failed") : result.status === "completed" ? "done" : "left" };
+    // Stop ends the whole run, not only this folder.
+    if (result.status === "cancelled") void finishRun({ ...current, stopped: true, results: [...current.results, item] }); else advance(item);
+    if (behind) readOutcome(result).then(({ left }) => setRun((now) => now && { ...now, results: now.results.map((item) => item.operationId === result.operationId ? { ...item, left } : item) })).catch(() => {});
   });
   const { setError } = flow;
 
@@ -189,16 +228,21 @@ export function LiveRules() {
     const [list, granted] = await Promise.all([api.rulesList(), api.foldersList()]);
     setRules([...list].sort((a, b) => a.order - b.order));
     setFolders(granted);
-    // History names rule operations after the rule, so the newest matching entry is its last run.
+    // History names a rule's runs exactly after the rule; a run into a new folder adds "→ folder".
     api.historyList({ kind: "rule", limit: 100 }).then((page) => {
       const runs: Record<string, string> = {};
       for (const rule of list) {
-        const entry = page.items.find((item) => item.title.includes(rule.name));
+        const entry = page.items.find((item) => item.title === rule.name || item.title.startsWith(`${rule.name} → `));
         if (entry) runs[rule.name] = entry.finishedAt ?? entry.startedAt;
       }
       setLastRuns(runs);
     }).catch(() => setLastRuns({}));
   }, []);
+  useEffect(() => {
+    let active = true;
+    reload().catch((e: unknown) => { if (active) setError(toAppError(e)); });
+    return () => { active = false; };
+  }, [reload, setError]);
 
   const suggestionsSupported = hasCommand(state.backend?.ping, "rules_suggestions");
   useEffect(() => {
@@ -216,11 +260,11 @@ export function LiveRules() {
   }, [setError, suggestionsSupported]);
 
   const reviewSuggestion = (item: RuleSuggestion) => {
+    setReviewing(item.planId);
     void flow.preview(async () => {
       const page = await api.planActions({ planId: item.planId, limit: 500 });
       return {
-        planId: item.planId, kind: "rule", title: `${item.ruleName}: ${item.actionCount} ${item.actionCount === 1 ? "file" : "files"} to tidy`,
-        actions: page.items, nextActionsCursor: page.nextCursor, actionCount: item.actionCount,
+        planId: item.planId, kind: "rule", title: item.ruleName, actions: page.items, nextActionsCursor: page.nextCursor, actionCount: item.actionCount,
         conflictCount: page.items.filter((action) => action.conflict).length,
         totalBytes: page.items.reduce((total, action) => total + action.sizeBytes, 0),
         needsReplaceConfirmation: page.items.some((action) => action.conflict?.policy === "replace"),
@@ -228,55 +272,56 @@ export function LiveRules() {
       };
     });
   };
-  const applySuggestion = (item: RuleSuggestion) => {
-    setApplying(item.planId);
-    void flow.applyPlan(item.planId);
-  };
-  const dragFrom = useRef<number | null>(null);
-  const move = async (index: number, delta: number) => {
-    if (!rules || delta === 0) return;
-    const next = [...rules];
-    const [moved] = next.splice(index, 1);
-    next.splice(index + delta, 0, moved);
+
+  const reorder = async (next: Rule[]) => {
     setRules(next);
     try {
-      setRules(await api.rulesReorder({ ids: next.map((rule) => rule.id!) }).then((list) => [...list].sort((a, b) => a.order - b.order)));
+      setRules([...await api.rulesReorder({ ids: next.map((rule) => rule.id!) })].sort((a, b) => a.order - b.order));
     } catch (e) {
       setError(toAppError(e));
       await reload().catch(() => {});
     }
   };
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([reload(), api.scansLatest(), api.settingsGet()]).then(([, summary, settings]) => {
-      if (!active) return;
-      setScan(summary);
-      setPolicy(settings.defaultConflictPolicy);
-    }).catch((e: unknown) => { if (active) setError(toAppError(e)); });
-    return () => { active = false; };
-  }, [reload, setError]);
+  /** Puts `rule` in the place of `target`. Hidden copies stay where they are in the full list. */
+  const moveTo = (rule: Rule, target: Rule | undefined) => {
+    if (!rules || !target || rule === target) return;
+    const next = [...rules];
+    const to = next.indexOf(target);
+    next.splice(next.indexOf(rule), 1);
+    next.splice(to, 0, rule);
+    void reorder(next);
+  };
+  const dragged = useRef<Rule | null>(null);
 
   const toggle = async (rule: Rule) => {
-    try {
-      await api.rulesSave({ ...rule, enabled: !rule.enabled });
-      await reload();
-    } catch (e) {
-      setError(toAppError(e));
-    }
+    try { await api.rulesSave({ ...rule, enabled: !rule.enabled }); await reload(); } catch (e) { setError(toAppError(e)); }
   };
   const remove = async (rule: Rule) => {
     setDeleting(null);
+    const before = rules ?? [];
+    const existing = usesExistingFolder(rule.id);
     try {
       await api.rulesDelete({ id: rule.id! });
     } catch (e) {
-      const err = toAppError(e);
-      if (err.code !== "E_NOT_FOUND") setError(err);
+      const failure = toAppError(e);
+      // Already gone is fine; anything else means the rule is still there.
+      if (failure.code !== "E_NOT_FOUND") { setError(failure); return; }
     }
-    flow.setPlan(null);
     await reload().catch((e: unknown) => setError(toAppError(e)));
-    toast("Rule deleted");
+    toast(`Deleted ${rule.name}`, "Undo", () => {
+      void (async () => {
+        const { id: _, ...copy } = rule;
+        const back = await api.rulesSave(copy);
+        if (back.id) saveUsesExistingFolder(back.id, existing);
+        const now = await api.rulesList();
+        const order = before.map((item) => item === rule ? back : item);
+        const ids = [...order.map((item) => item.id!).filter((id) => now.some((item) => item.id === id)), ...now.map((item) => item.id!).filter((id) => !order.some((item) => item.id === id))];
+        await api.rulesReorder({ ids });
+        await reload();
+      })().catch((e: unknown) => setError(toAppError(e)));
+    });
   };
+
   const scanOnce = async (folderId: string) => {
     const cached = scanCache.current.get(folderId);
     if (cached) return cached;
@@ -284,15 +329,16 @@ export function LiveRules() {
     scanCache.current.set(folderId, summary.scanId);
     return summary.scanId;
   };
-
-  /** Runs a rule over every available granted folder, one folder's preview at a time. */
+  /** Runs a rule over every available folder, one folder's preview at a time. */
   const startRun = async (rule: Rule) => {
     setError(null);
     flow.setPlan(null);
+    setReviewing(null);
     scanCache.current.clear();
+    setRunStatus("Getting ready…");
     try {
       const granted = (await api.foldersList()).filter((folder) => folder.available);
-      if (!granted.length) throw { code: "E_INVALID_INPUT", message: "Grant a folder in Settings first.", retryable: false };
+      if (!granted.length) throw { code: "E_INVALID_INPUT", message: "Allow a folder in Settings first.", retryable: false };
       let ruleId = rule.id!;
       let temp = false;
       let note: string | undefined;
@@ -312,124 +358,125 @@ export function LiveRules() {
           ruleId = saved.id!;
           temp = true;
           setHidden((previous) => new Set(previous).add(ruleId));
-          note = `“${base}” already exists, so a new folder “${name}” is created for these files.`;
-        } else {
-          note = `A new folder “${base}” is created for these files.`;
+          note = `“${base}” already exists, so these files go into a new folder, “${name}”.`;
         }
       }
-      setRun({ rule, ruleId, temp, folders: granted, index: 0, results: note ? [note] : [] });
+      setRun({ rule, ruleId, temp, folders: granted, index: 0, results: [], note });
     } catch (e) {
       setRunStatus(null);
       setError(toAppError(e));
     }
   };
-
   const finishRun = async (current: RuleRun) => {
-    setRun(null);
+    flow.close();
     setRunStatus(null);
+    setRun({ ...current, finished: true, temp: false });
     if (current.temp) {
       await api.rulesDelete({ id: current.ruleId }).catch(() => {});
       setHidden((previous) => { const next = new Set(previous); next.delete(current.ruleId); return next; });
     }
-    toast(`“${current.rule.name}” checked ${current.folders.length} ${current.folders.length === 1 ? "folder" : "folders"}.`);
+    await reload().catch(() => {});
   };
-
   useEffect(() => {
     const current = run;
-    if (!current) return;
+    if (!current || current.finished) return;
     if (current.index >= current.folders.length) { void finishRun(current); return; }
     const folder = current.folders[current.index];
     let active = true;
-    setRunStatus(`Scanning ${folder.displayName} (${current.index + 1} of ${current.folders.length})…`);
+    setRunStatus(`Scanning ${folder.displayName}…`);
     void flow.preview(async () => {
       const scanId = await scanOnce(folder.id);
-      if (active) setRunStatus(null);
+      if (active) setRunStatus("Preparing the preview…");
       return api.rulesPreview({ ruleId: current.ruleId, scanId, conflictPolicy: policy });
     });
     return () => { active = false; };
   }, [run?.ruleId, run?.index]);
-
   // Nothing to do in this folder: move on.
   useEffect(() => {
-    if (run && flow.plan && flow.plan.actionCount === 0) advance(`${run.folders[run.index]?.displayName}: nothing to move`);
+    if (run && !run.finished && flow.plan && flow.plan.actionCount === 0) advance({ folder: run.folders[run.index].displayName, state: "done", text: "Nothing to do" });
   }, [flow.plan?.planId]);
-
   // A hidden copy left behind (e.g. the screen closed mid-run) is removed.
   useEffect(() => () => {
     const current = runRef.current;
     if (current?.temp) void api.rulesDelete({ id: current.ruleId }).catch(() => {});
   }, []);
 
-  if (rules === null) return flow.error ? <PlanStatus flow={flow} runningLabel="Applying rule" /> : <p>Loading rules…</p>;
-  const busy = flow.busy || !!flow.operationId || !!run;
+  if (rules === null) return <><OrganizeHead sub="Sort new files without lifting a finger" />{flow.error ? <PlanStatus flow={flow} /> : <Busy>Loading rules…</Busy>}</>;
+  if (editing) return <RuleEditor rule={editing === "new" ? null : editing} folders={folders} onClose={() => setEditing(null)}
+    onSaved={(name) => { setEditing(null); reload().catch((e: unknown) => setError(toAppError(e))); toast(`Saved ${name}`); }} />;
 
-  return (
-    <>
-      <PlanStatus flow={flow} runningLabel="Applying rule" />
-      {run && <div className="banner info" role="status">
-        <div className="flex-1">
-          <b>Running “{run.rule.name}” on all folders</b> · {Math.min(run.index + 1, run.folders.length)} of {run.folders.length}: {run.folders[run.index]?.displayName}
-          {runStatus && <div className="small"><span className="spin"></span> {runStatus}</div>}
-          {run.results.map((line, index) => <div className="small muted" key={index}>{line}</div>)}
-        </div>
-        <button className="btn sm" disabled={flow.busy || !!flow.operationId} onClick={() => { flow.setPlan(null); advance(`${run.folders[run.index]?.displayName}: skipped`); }}>Skip this folder</button>
-        <button className="btn sm" disabled={flow.busy || !!flow.operationId} onClick={() => { flow.setPlan(null); void finishRun(run); }}>Stop</button>
-      </div>}
-      {!run && runStatus && <div className="banner" role="status"><span className="spin"></span> {runStatus}</div>}
-      {suggestions.filter((item) => Date.parse(item.expiresAt) > Date.now()).map((item) => <div className="banner info" key={item.planId}>
-        <div className="flex-1">Rule <b>{item.ruleName}</b> has {item.actionCount} {item.actionCount === 1 ? "file" : "files"} to tidy.</div>
-        <button className="btn sm" disabled={busy} onClick={() => reviewSuggestion(item)}>Review</button>
-        <button className="btn sm pri" disabled={busy} onClick={() => applySuggestion(item)}>Apply</button>
-      </div>)}
-      {editing && <RuleEditor
-        rule={editing === "new" ? null : editing}
-        folders={folders}
-        scanFolderId={scan?.folderId}
-        onClose={() => setEditing(null)}
-        onSaved={() => { setEditing(null); flow.setPlan(null); reload().catch((e: unknown) => setError(toAppError(e))); toast("Rule saved. Use “Run on all folders” to preview it."); }}
-      />}
-      {deleting && <div className="op-banner err" role="alertdialog" aria-label={`Delete ${deleting.name}`}><div className="op-banner-body"><b>Delete “{deleting.name}”?</b><span>The rule is removed. Files it already moved stay where they are; undo them from History.</span></div>
-        <button className="btn sm" autoFocus onClick={() => setDeleting(null)}>Cancel</button><button className="btn sm dan" onClick={() => { void remove(deleting); }}>Delete rule</button></div>}
-      {!rules.length && !editing
-        ? <div className="share-empty"><b>No rules yet</b><p>Rules say things like “move invoices into Finance”. You always see a preview first.</p><button className="btn sm pri" onClick={() => setEditing("new")}>Create your first rule</button></div>
-        : <>
-          <div className="rules-toolbar">
-            <button className="btn pri" disabled={!!editing} onClick={() => setEditing("new")}>＋ New rule</button>
-            <span className="small muted">{rules.filter((r) => r.enabled).length} of {rules.length} enabled · earlier rules win when they match the same file</span>
-            <span className="flex-1"></span>
-            {/* One saved setting for name clashes: Settings → General (this used to be a separate, unsaved dropdown). */}
-            <span className="small muted">If a name exists: <b>{policy === "keepBoth" ? "Keep both" : policy === "skip" ? "Skip" : "Replace"}</b></span>
-            <button type="button" className="dup-act" onClick={() => go("settings")}>Change in Settings</button>
+  if (run && !run.finished) {
+    const folder = run.folders[run.index];
+    const skip = () => { flow.close(); advance({ folder: folder.displayName, state: "waiting", text: "Skipped" }); };
+    if (folder && flow.open) return <PlanScreen flow={flow} place={folder.displayName} onClose={() => { void finishRun(run); }}
+      about={`${run.rule.name}, in ${folder.displayName}${run.folders.length > 1 ? `, folder ${run.index + 1} of ${run.folders.length}` : ""}`}
+      extra={run.folders.length > 1 && <button type="button" className="btn" disabled={flow.busy} onClick={skip}>Skip This Folder</button>} />;
+    return <section className="org-plan" aria-label="Running the rule">
+      <PlanTitle>{`Running ${run.rule.name}`}</PlanTitle>
+      <p className="org-sub">{folder ? `Folder ${run.index + 1} of ${run.folders.length}, ${folder.displayName}. You see a preview before anything changes` : "Finishing"}</p>
+      {!flow.error && runStatus && <Busy className="op-wait">{runStatus}</Busy>}
+      <PlanStatus flow={flow} />
+      <div className="org-btns">{flow.error && <button type="button" className="btn" onClick={skip}>Skip This Folder</button>}<button type="button" className="btn" disabled={!!flow.operationId} onClick={() => { void finishRun(run); }}>Stop</button></div>
+    </section>;
+  }
+  if (run) {
+    const left = run.results.flatMap((result) => result.left ?? []);
+    const missed = run.folders.slice(run.results.length);
+    return <section className="org-plan" aria-label="Result">
+      <PlanTitle>{run.stopped || missed.length ? "Stopped" : left.length ? "Ran, some files left" : "Rule finished"}</PlanTitle>
+      <p className="org-sub">{run.rule.name}, {run.results.length} of {run.folders.length} {run.folders.length === 1 ? "folder" : "folders"} checked</p>
+      <ul className="org-rows plan-rows">
+        {run.results.map((result) => <li key={result.folder} className="plan-file"><PlanRing state={result.state} /><span className="org-row-text"><b>{result.folder}</b><span>{result.text}</span></span>
+          {result.operationId && result.moved && <button type="button" className="btn sm" aria-label={`Undo in ${result.folder}`} onClick={() => requestShortcut("undoLatest", result.operationId)}>Undo</button>}</li>)}
+        {left.map((item, index) => <li key={index} className="plan-file"><PlanRing state="left" /><span className="org-row-text"><b title={item.from}>{item.name}</b></span><span className="plan-reason">{leftReason(item.error)}</span></li>)}
+        {missed.map((folder) => <li key={folder.id} className="plan-file"><PlanRing state="waiting" /><span className="org-row-text"><b>{folder.displayName}</b><span>Not checked</span></span></li>)}
+      </ul>
+      <div className="org-btns"><button type="button" className="btn pri" onClick={() => setRun(null)}>Done</button></div>
+      {run.note && <p className="org-fact">{run.note}</p>}
+    </section>;
+  }
+  if (flow.open) return <PlanScreen flow={flow} about={flow.plan?.title} />;
+
+  const busy = flow.busy || !!runStatus;
+  const shown = rules.filter((rule) => !hidden.has(rule.id!));
+  const waiting = suggestions.filter((item) => Date.parse(item.expiresAt) > Date.now());
+  return <>
+    <OrganizeHead sub={shown.length ? `${shown.filter((rule) => rule.enabled).length} of ${shown.length} on. Earlier rules win` : "Sort new files without lifting a finger"} />
+    <PlanStatus flow={flow} />
+    {runStatus && <Busy className="op-wait">{runStatus}</Busy>}
+    <ul className="org-rows org-rules">
+      {waiting.map((item) => <li key={item.planId} className="plan-file"><PlanRing state="left" /><span className="org-row-text"><b>{item.ruleName}</b><span>{item.actionCount.toLocaleString()} {item.actionCount === 1 ? "file" : "files"} to look at</span></span>
+        <button type="button" className="btn sm" aria-label={`Review ${item.ruleName}`} disabled={busy} onClick={() => reviewSuggestion(item)}>Review…</button></li>)}
+      {!shown.length && <li className="org-none">No rules yet</li>}
+      {shown.map((rule, index) => {
+        const open = openId === rule.id;
+        const Chevron = open ? ChevronUp : ChevronDown;
+        return <li key={rule.id} className={cx("scn-row", !rule.enabled && "is-off")} draggable={!busy} onDragStart={() => { dragged.current = rule; }} onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); if (dragged.current) moveTo(dragged.current, rule); dragged.current = null; }}>
+          <div className="scn-line">
+            <span className="org-row-text"><b title={rule.name}>{rule.name}</b><span>{actText(rule.action, folders)}</span></span>
+            <button type="button" className="btn sm" aria-label={`Run ${rule.name}`} disabled={busy || !rule.enabled} title={rule.enabled ? "Look through your folders and preview this rule" : "Turn the rule on to run it"} onClick={() => { void startRun(rule); }}>Run</button>
+            <button type="button" className={cx("toggle", rule.enabled && "on")} role="switch" aria-checked={rule.enabled} aria-label={rule.name} disabled={busy} onClick={() => { void toggle(rule); }} />
+            <button type="button" className="org-chev" aria-label={`Details for ${rule.name}`} aria-expanded={open} onClick={() => { setOpenId(open ? null : rule.id!); setDeleting(null); }}><Chevron size={18} aria-hidden="true" /></button>
           </div>
-          <div className="data-table-wrap"><table className="data-table rules-table">
-            <thead><tr><th className="col-toggle"><span className="sr">Enabled</span></th><th>Rule</th><th>Action</th><th>Runs</th><th>Last run</th><th>Status</th><th className="col-actions"><span className="sr">Actions</span></th></tr></thead>
-            <tbody>{rules.filter((r) => !hidden.has(r.id!)).map((r, index) => (
-              <tr key={r.id} className={r.enabled ? "" : "is-off"} draggable={!busy}
-                onDragStart={() => { dragFrom.current = index; }}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => { e.preventDefault(); const from = dragFrom.current; dragFrom.current = null; if (from !== null) void move(from, index - from); }}>
-                <td className="col-toggle"><button className={`toggle ${r.enabled ? "on" : ""}`} role="switch" aria-checked={r.enabled} aria-label={`${r.enabled ? "Disable" : "Enable"} ${r.name}`} disabled={busy} onClick={() => { void toggle(r); }}></button></td>
-                <td className="col-main"><b title={r.name}>{r.name}</b><span title={r.conditions.map(condText).join(r.match === "any" ? " or " : " and ")}>{r.conditions.map(condText).join(r.match === "any" ? " or " : " and ")}</span></td>
-                <td className="col-text" title={actText(r.action, folders)}>{actText(r.action, folders)}</td>
-                <td className="col-nowrap">{triggerText(r.trigger)}</td>
-                <td className="col-nowrap muted">{lastRuns[r.name] ? new Date(lastRuns[r.name]).toLocaleString() : "—"}</td>
-                <td><span className={`share-pill ${r.enabled ? "ok" : "mute"}`}>{r.enabled ? "Enabled" : "Disabled"}</span></td>
-                <td className="col-actions"><div className="row-actions">
-                  <button className="btn sm" disabled={busy || !r.enabled} title={r.enabled ? "Scan every granted folder and preview this rule" : "Enable the rule to run it"} onClick={() => { void startRun(r); }}>Run</button>
-                  <RowMenu label={`More actions for ${r.name}`} disabled={busy} items={[
-                    { label: "Edit", icon: <Pencil size={13} aria-hidden="true" />, onSelect: () => setEditing(r) },
-                    { label: "Move up", icon: <ArrowUp size={13} aria-hidden="true" />, onSelect: () => { void move(index, -1); }, disabled: index === 0 },
-                    { label: "Move down", icon: <ArrowDown size={13} aria-hidden="true" />, onSelect: () => { void move(index, 1); }, disabled: index === rules.length - 1 },
-                    { label: r.enabled ? "Disable" : "Enable", icon: <Power size={13} aria-hidden="true" />, onSelect: () => { void toggle(r); } },
-                    { label: "Delete…", icon: <Trash2 size={13} aria-hidden="true" />, onSelect: () => setDeleting(r), danger: true },
-                  ]} />
-                </div></td>
-              </tr>
-            ))}</tbody>
-          </table></div>
-          <p className="small muted mt-2">Drag rows to change the order. Running a rule scans each granted folder, then shows a preview before anything moves.</p>
-        </>}
-      <PlanCard flow={flow} />
-    </>
-  );
+          {open && <div className="scn-more">
+            <dl className="dup-details">
+              <div><dt>Which files</dt><dd>{rule.conditions.map(condText).join(rule.match === "any" ? " or " : " and ")}</dd></div>
+              <div><dt>Runs</dt><dd>{triggerText(rule.trigger)}</dd></div>
+              <div><dt>Last run</dt><dd>{lastRuns[rule.name] ? new Date(lastRuns[rule.name]).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Not yet"}</dd></div>
+            </dl>
+            {deleting === rule.id ? <div className="org-btns" role="alertdialog" aria-label={`Delete ${rule.name}`}><span className="org-fact">Delete this rule? Files it moved stay where they are.</span>
+              <button type="button" className="btn sm dan" onClick={() => { void remove(rule); }}>Delete Rule</button><button type="button" className="btn sm" autoFocus onClick={() => setDeleting(null)}>Cancel</button></div>
+              : <div className="org-btns">
+                <button type="button" className="btn sm" disabled={busy} onClick={() => setEditing(rule)}>Edit</button>
+                <button type="button" className="btn sm" disabled={busy || index === 0} onClick={() => moveTo(rule, shown[index - 1])}>Move Up</button>
+                <button type="button" className="btn sm" disabled={busy || index === shown.length - 1} onClick={() => moveTo(rule, shown[index + 1])}>Move Down</button>
+                <button type="button" className="btn sm" disabled={busy} onClick={() => setDeleting(rule.id!)}>Delete…</button></div>}
+          </div>}
+        </li>;
+      })}
+    </ul>
+    <div className="org-foot"><div className="org-btns"><button type="button" className="btn pri" disabled={busy} onClick={() => setEditing("new")}>{shown.length ? "New Rule" : "Create Your First Rule"}</button></div>
+      <p className="org-fact">If a name exists, {policy === "skip" ? "the file is skipped" : policy === "replace" ? "you are asked before it is replaced" : "both files are kept"}. <button type="button" className="org-link" onClick={() => { requestSettingsSection("general"); go("settings"); }}>Change…</button></p></div>
+  </>;
 }

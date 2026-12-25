@@ -94,5 +94,5 @@ export function locationSearch(page: PageKey, filter: ScanFilter | null): string
   return `?${params.toString()}`;
 }
 
-/** Storage Analytics is available only in the desktop development build. */
-export const LIVE_DESKTOP_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(import.meta.env?.DEV ? ["storage"] : []);
+/** Pages still marked `future` in the browser prototype that are real in the desktop app: Storage is a tab of Organize. */
+export const LIVE_DESKTOP_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(["storage"]);

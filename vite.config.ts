@@ -1,6 +1,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+// @ts-expect-error plain JS module
+import { browserPreview, withoutSampleBackend } from "./dev/preview.mjs";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
 // @ts-expect-error type error without @types/node package
@@ -9,7 +11,7 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), browserPreview(), withoutSampleBackend()],
   resolve: {
     alias: { "@bindings": fileURLToPath(new URL("../fileporter-backend/bindings", import.meta.url)) },
   },

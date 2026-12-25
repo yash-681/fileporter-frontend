@@ -5,38 +5,40 @@ import { isDesktop } from "../backend/call";
 import { SAMPLE_DUPLICATES, SAMPLE_RULES } from "../config";
 import { PAGES } from "../pages";
 import { useApp } from "../state/AppContext";
+import type { PageKey } from "../types";
 import { FutureChip } from "./ui";
 
-/** Header of the Clean up workspace: breadcrumb and title (one page: Scan). */
-function OrganizeHeader() {
+/** Header of the Organize workspace: breadcrumb and title (one page: Scan). */
+function OrganizeHeader({ page }: { page: PageKey }) {
   const { state } = useApp();
-  const page = state.page;
   useEffect(() => { if (page === "scan") rememberScanFilter(state.scanFilter); }, [page, state.scanFilter]);
   return (
     <div className="phead org-head">
       <div className="org-head-main">
-        <nav className="org-crumbs" aria-label="Breadcrumb"><span>FilePorter</span><ChevronRight size={12} aria-hidden="true" /><b aria-current="page">Clean up</b></nav>
-        <h1>Clean up</h1>
+        <nav className="org-crumbs" aria-label="Breadcrumb"><span>FilePorter</span><ChevronRight size={12} aria-hidden="true" /><b aria-current="page">Organize</b></nav>
+        <h1>Organize</h1>
         <p>Find duplicates, large files and files to organise. Nothing changes until you approve it.</p>
       </div>
     </div>
   );
 }
 
-export function PageHeader() {
+/** `page` is the screen to head when it is not the current one (Settings is a window over the screen behind it). */
+export function PageHeader({ page: shown }: { page?: PageKey } = {}) {
   const { state } = useApp();
-  if (PAGES[state.page].ownHeading) return null;
-  if (isDesktop() && isOrganizePage(state.page)) return <OrganizeHeader />;
+  const page = shown ?? state.page;
+  if (PAGES[page].ownHeading) return null;
+  if (isDesktop() && isOrganizePage(page)) return <OrganizeHeader page={page} />;
   // Overview opens with its own welcome.
-  if (isDesktop() && state.page === "overview") return null;
-  const p = PAGES[state.page];
+  if (isDesktop() && page === "overview") return null;
+  const p = PAGES[page];
   const Head = p.Head;
   return (
     <div className="phead">
       <div>
         <h1>
-          {p.title} {p.future && !(isDesktop() && LIVE_DESKTOP_PAGES.has(state.page)) && <FutureChip />}{" "}
-          {state.mode === "development" && !isDesktop() && ((state.page === "duplicates" && SAMPLE_DUPLICATES) || (state.page === "rules" && SAMPLE_RULES)) && (
+          {p.title} {p.future && !(isDesktop() && LIVE_DESKTOP_PAGES.has(page)) && <FutureChip />}{" "}
+          {state.mode === "development" && !isDesktop() && ((page === "duplicates" && SAMPLE_DUPLICATES) || (page === "rules" && SAMPLE_RULES)) && (
             <span className="chip warn">Sample data · no files changed</span>
           )}
         </h1>

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Clicks through the real desktop app: the real interface on the real backend, in a throwaway home folder.
 //
-//   node e2e/desktop/run.mjs --app <build> [--out <new folder>] [--no-peer | --setup] [--only name,name] [--port 47911]
+//   node e2e/desktop/run.mjs --app <build> [--out <new folder>] [--no-peer | --setup | --update] [--only name,name] [--port 47911]
 //
 // <build> comes from the backend: cargo build -p fileporter --features e2e,custom-protocol (after `npm run build` here).
 // Home, app data, Trash and received files are all folders inside <out>, so no real file is ever touched. After every
@@ -19,7 +19,8 @@ const opt = (name, fallback) => { const i = args.indexOf(`--${name}`); return i 
 const app = path.resolve(opt("app", ""));
 const out = path.resolve(opt("out", path.join(fs.realpathSync(os.tmpdir()), `fileporter-desktop-${Date.now()}`)));
 const setup = args.includes("--setup"); // only the first start of a new installation
-const peerOn = !setup && !args.includes("--no-peer"), only = opt("only", "");
+const update = args.includes("--update"); // only the update to the newest release, up to installing it (needs the internet)
+const peerOn = !setup && !update && !args.includes("--no-peer"), only = opt("only", "");
 const limit = Number(opt("timeout", "420")) * 1000;
 const port = Number(opt("port", "47911")); // uses this one and the next two; give each run its own to run several at once
 if (!opt("app") || !fs.existsSync(app)) { console.error("Usage: run.mjs --app <build with the e2e feature> [--out <new folder>]"); process.exit(2); }
@@ -166,7 +167,7 @@ function look(name) {
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "steps.js");
 const log = [];
 function launch(role, env) {
-  const child = spawn(app, [], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FILEPORTER_E2E_SCRIPT: script, FILEPORTER_LOG: "info", ...env } });
+  const child = spawn(app, [], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FILEPORTER_E2E_SCRIPT: script, FILEPORTER_LOG: "info", ...env } });
   let rest = "";
   const read = (chunk) => {
     const lines = (rest + chunk).split(/\r?\n/);
@@ -208,10 +209,14 @@ if (peerOn) {
 }
 const began = Date.now();
 const main = launch("main", { ...common("main"), FILEPORTER_PORT: String(port + 1), FILEPORTER_E2E_PICK: path.join(home, "Downloads"), FILEPORTER_E2E_REPORT: at("report.json"),
+  ...(update ? { FILEPORTER_E2E_UPDATE: "1" } : {}),
   ...(setup ? { FILEPORTER_E2E_HOLD_SHARING: "5000", FILEPORTER_E2E_FULL_DISK: at("full-disk") } : {}),
-  FILEPORTER_E2E_CONFIG: JSON.stringify({ role: setup ? "setup" : "main", files: Object.keys(start.home).filter((rel) => !/^Library\/|\.app\/|(^|\/)\./.test(rel)).length, name: "Test Mac", only: only ? only.split(",") : null, peer: peerOn ? { name: "Test PC", port } : null, privateDir: path.join(home, "Documents/Private"), diskWait: 500 + big * 0.4 }) });
-const ended = await Promise.race([new Promise((done) => main.on("exit", (code) => done(`exit ${code}`))), new Promise((done) => setTimeout(() => done("timeout"), limit))]);
-if (ended === "timeout") main.kill();
+  FILEPORTER_E2E_CONFIG: JSON.stringify({ role: setup ? "setup" : update ? "update" : "main", files: Object.keys(start.home).filter((rel) => !/^Library\/|\.app\/|(^|\/)\./.test(rel)).length, name: "Test Mac", only: only ? only.split(",") : null, peer: peerOn ? { name: "Test PC", port } : null, privateDir: path.join(home, "Documents/Private"), diskWait: 500 + big * 0.4 }) });
+// During setup the app restarts itself: it is only over once the second start has written its report.
+const over = setup ? new Promise((done) => { const wait = setInterval(() => { if (fs.existsSync(at("report.json"))) { clearInterval(wait); setTimeout(() => done("reported"), 500); } }, 300); })
+  : new Promise((done) => main.on("exit", (code) => done(`exit ${code}`)));
+const ended = await Promise.race([over, new Promise((done) => setTimeout(() => done("timeout"), limit))]);
+if (ended === "timeout") try { process.kill(-main.pid); } catch { /* already gone */ }
 peer?.kill();
 await new Promise((done) => setTimeout(done, 800));
 

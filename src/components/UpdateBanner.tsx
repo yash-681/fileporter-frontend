@@ -1,62 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
-import type { UpdateInfo } from "@bindings/UpdateInfo";
-import { api } from "../backend/api";
-import { toAppError } from "../backend/call";
-import { hasCommand } from "../backend/features";
+import { installUpdate, updateLater, updateStage, useUpdates } from "../backend/updates";
+import type { UpdateProgress } from "@bindings/UpdateProgress";
 import { useApp } from "../state/AppContext";
 
-const DAY = 86_400_000;
-
-/** Checks for a signed update at launch and daily; the backend itself returns null for dev and Store builds. */
-export function useUpdateCheck() {
-  const { state } = useApp();
-  const supported = hasCommand(state.backend?.ping, "app_update_check");
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [lastChecked, setLastChecked] = useState<Date | null>(null);
-  /** The update, null when up to date, or undefined when the check failed. */
-  const check = useCallback(async (): Promise<UpdateInfo | null | undefined> => {
-    if (!supported) return undefined;
-    try {
-      const next = await api.appUpdateCheck();
-      setUpdate(next);
-      setError(null);
-      setLastChecked(new Date());
-      return next;
-    } catch (e) {
-      setError(toAppError(e).code === "E_INTERNAL" ? "Couldn't check for updates. Check your internet connection." : toAppError(e).message);
-      return undefined;
-    }
-  }, [supported]);
-  useEffect(() => {
-    if (!supported) return;
-    void check();
-    const timer = window.setInterval(() => { void check(); }, DAY);
-    return () => window.clearInterval(timer);
-  }, [supported, check]);
-  return { supported, update, error, check, setUpdate, lastChecked };
+/** How far the update is: what it is doing now, with a bar that only fills for real progress. */
+export function UpdateSteps({ progress }: { progress: UpdateProgress | null }) {
+  const { text, share } = updateStage(progress);
+  const pct = share === undefined ? null : Math.round(share * 100);
+  return <span className="update-steps">
+    <span role="status">{pct === null || progress?.phase !== "downloading" ? text : `${text} (${pct}%)`}</span>
+    <span className="review-progress" role="progressbar" aria-label="Update progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+      <i className={pct === null ? "turning" : undefined} style={pct === null ? undefined : { width: `${pct}%` }} /></span>
+  </span>;
 }
 
 export function UpdateBanner() {
   const { toast } = useApp();
-  const { update, setUpdate } = useUpdateCheck();
-  const [installing, setInstalling] = useState(false);
-  if (!update) return null;
-  const install = async () => {
-    setInstalling(true);
-    try {
-      await api.appUpdateInstall();
-    } catch (e) {
-      const error = toAppError(e);
-      if (error.code === "E_NOT_FOUND") { setUpdate(null); toast("FilePorter is already up to date."); }
-      else toast(error.code === "E_INTERNAL" ? "The update couldn't be installed. Nothing was changed; try again later." : error.message);
-    } finally {
-      setInstalling(false);
-    }
-  };
+  const { update, later, installing, progress, failed } = useUpdates();
+  if (!update || later) return null;
+  const install = () => { void installUpdate().then((result) => { if (result === "current") toast("FilePorter is already up to date."); }); };
+  if (installing) return <div className="banner info update-banner">
+    <div className="flex-1"><b>Updating to FilePorter {update.version}</b><UpdateSteps progress={progress} /></div>
+  </div>;
   return <div className="banner info update-banner" role="status">
-    <div className="flex-1"><b>FilePorter {update.version} is available</b> (you have {update.currentVersion}).{update.notes && <div className="small muted">{update.notes}</div>}</div>
-    <button className="btn sm pri" disabled={installing} onClick={() => { void install(); }}>{installing ? "Updating…" : "Restart to update"}</button>
-    <button className="btn sm" disabled={installing} onClick={() => setUpdate(null)}>Later</button>
+    <div className="flex-1"><b>FilePorter {update.version} is available</b> (you have {update.currentVersion}). {failed ? <span className="update-failed">{failed}</span> : "It downloads, then FilePorter restarts by itself."}
+      {update.notes && !failed && <div className="small muted">{update.notes}</div>}</div>
+    <button className="btn sm pri" onClick={install}>{failed ? "Try Again" : "Update Now"}</button>
+    <button className="btn sm" onClick={updateLater}>Later</button>
   </div>;
 }

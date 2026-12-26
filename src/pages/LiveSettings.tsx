@@ -17,7 +17,8 @@ import { accessSummary, computerAccessSupported, coverage, homePickerTitle, useC
 import { useFileViewSize } from "../components/FileVisuals";
 import { ago, plural, size } from "../components/clean/model";
 import { SettingsActions } from "../components/SettingsActions";
-import { useUpdateCheck } from "../components/UpdateBanner";
+import { UpdateSteps } from "../components/UpdateBanner";
+import { checkForUpdates, installUpdate, useUpdates } from "../backend/updates";
 import { PopMenu } from "../components/settings/PopMenu";
 import { Keys, RetentionSelect, SettingRow, SettingsGroup, SettingsMore, Status, Switch, describedBy, hintId } from "../components/settings/SettingsControls";
 import { SettingsLayout, SettingsSkeleton, type SettingsSectionDef } from "../components/settings/SettingsLayout";
@@ -67,9 +68,7 @@ export function LiveSettings() {
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState<"home" | "folder" | null>(null);
   const patch = settings && draft ? changedBackendSettings(settings, draft) : {};
-  const updates = useUpdateCheck();
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateNote, setUpdateNote] = useState<string | null>(null);
+  const updates = useUpdates();
   const [upToDate, setUpToDate] = useState(false);
   // "You're on the latest version" fades out after 10 seconds.
   useEffect(() => {
@@ -77,7 +76,6 @@ export function LiveSettings() {
     const timer = window.setTimeout(() => setUpToDate(false), 10_000);
     return () => window.clearTimeout(timer);
   }, [upToDate]);
-  const [installing, setInstalling] = useState(false);
   const [section, setSection] = useState<Section>("general");
   // Another screen can ask for a section (Settings stays mounted, so this runs whenever the page is shown).
   useEffect(() => { if (state.page === "settings") { const wanted = takeRequestedSection(); if (wanted) setSection(wanted); } }, [state.page]);
@@ -215,23 +213,8 @@ export function LiveSettings() {
     }
   };
 
-  const checkUpdates = async () => {
-    setCheckingUpdate(true);
-    setUpdateNote(null);
-    const next = await updates.check();
-    setCheckingUpdate(false);
-    setUpToDate(next === null);
-  };
-  const installUpdate = async () => {
-    setInstalling(true);
-    try { await api.appUpdateInstall(); }
-    catch (e) {
-      const failure = toAppError(e);
-      if (failure.code === "E_NOT_FOUND") setUpToDate(true);
-      setUpdateNote(failure.code === "E_NOT_FOUND" ? null : failure.code === "E_INTERNAL" ? "The update couldn’t be installed. Nothing was changed; try again later." : failure.message);
-      if (failure.code === "E_NOT_FOUND") updates.setUpdate(null);
-    } finally { setInstalling(false); }
-  };
+  const checkUpdates = async () => { setUpToDate(await checkForUpdates() === null); };
+  const startUpdate = async () => { if (await installUpdate() === "current") setUpToDate(true); };
   const trashLabel = state.backend?.capabilities.trashLabel ?? (mac ? "Trash" : "Recycle Bin");
   const scanning = state.liveScan.status === "scanning";
 
@@ -424,17 +407,20 @@ export function LiveSettings() {
           database: ping?.dbReady ? "ready" : "not ready", commands: ping?.commands?.length ?? 0, capabilities: caps,
           update: updates.update ?? null, lastUpdateCheck: updates.lastChecked?.toISOString() ?? null,
         };
-        const updateHint = updates.update ? (updates.update.notes ?? `You have ${updates.update.currentVersion}. Updates are signed and checked before installing; FilePorter restarts to finish.`)
-          : updates.error ?? updateNote ?? (upToDate ? "You’re on the latest version."
+        const updateHint = updates.installing ? <UpdateSteps progress={updates.progress} />
+          : updates.failed ? <span className="update-failed">{updates.failed}</span>
+          : updates.checking ? "Asking the download server for a newer version."
+          : updates.update ? (updates.update.notes ?? `You have ${updates.update.currentVersion}. Updates are signed and checked before installing; FilePorter restarts to finish.`)
+          : updates.error ?? (upToDate ? "You’re on the latest version."
             : import.meta.env.DEV ? "Development builds don’t update themselves. Installed releases check at launch and daily."
             : `Checked at launch and once a day. Last checked: ${updates.lastChecked ? updates.lastChecked.toLocaleString() : "not yet in this session"}.`);
         return <>
           <SettingsGroup>
             <SettingRow title={ping?.appVersion ? `FilePorter ${ping.appVersion}` : "FilePorter"} hint={`${import.meta.env.DEV ? "Development build" : "Release build"}${system ? `, ${system}` : ""}`} />
-            <SettingRow title={updates.update ? `Version ${updates.update.version} is available` : "Updates"} hint={updateHint}>
+            <SettingRow title={updates.installing && updates.update ? `Updating to version ${updates.update.version}` : updates.update ? `Version ${updates.update.version} is available` : "Updates"} hint={updateHint}>
               {!updates.supported ? <Status tone="mute">Not available in this version</Status>
-                : updates.update ? <button type="button" className="btn pri st-btn" disabled={installing} onClick={() => { void installUpdate(); }}>{installing ? "Updating…" : "Restart to Update"}</button>
-                : <button type="button" className="btn st-btn" disabled={checkingUpdate} onClick={() => { void checkUpdates(); }}>{checkingUpdate ? "Checking…" : "Check for Updates"}</button>}
+                : updates.update ? <button type="button" className="btn pri st-btn" disabled={updates.installing} onClick={() => { void startUpdate(); }}>{updates.installing ? "Updating…" : updates.failed ? "Try Again" : "Update Now"}</button>
+                : <button type="button" className="btn st-btn" disabled={updates.checking} onClick={() => { void checkUpdates(); }}>{updates.checking ? "Checking…" : "Check for Updates"}</button>}
             </SettingRow>
             <SettingRow title="Diagnostics" hint="For support requests. Versions and capabilities only, no file names or paths">
               <button type="button" className="btn st-btn" aria-label="Copy diagnostics" onClick={() => {

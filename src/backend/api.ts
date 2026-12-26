@@ -213,6 +213,10 @@ export const api = {
   transferItems: (req: TransferItemsRequest) => call<Page<TransferItem>>("transfer_items", req),
   transferItemThumbnail: (req: TransferItemRef) => call<string | null>("transfer_item_thumbnail", req),
   appUpdateCheck: () => call<UpdateInfo | null>("app_update_check"),
+  /** Lets macOS ask about the Keychain now; sharing commands wait until this was called. */
+  sharingBegin: () => call<null>("sharing_begin"),
+  /** Doesn't return: FilePorter closes and opens again. */
+  appRestart: () => call<null>("app_restart"),
   appUpdateInstall: () => call<null>("app_update_install"),
   duplicatesCheckStatus: (req: DuplicatesFindRequest) => call<DuplicatesCheckStatus | null>("duplicates_check_status", req),
 };

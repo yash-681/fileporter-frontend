@@ -44,6 +44,9 @@ export function ScanProgress({ scan }: { scan: ScanView }) {
   </>;
 }
 
+/** A bar for work whose length isn't known. */
+const Turning = ({ label }: { label: string }) => <div className="review-running"><div className="review-progress" role="progressbar" aria-label={label}><i className="turning" /></div></div>;
+
 function ChooseFolders({ choose, title, onBack, onStart }: { choose: ChooseView; title: ReactNode; onBack: () => void; onStart: () => void }) {
   return <>
     <button type="button" className="review-back" onClick={onBack}><ChevronLeft size={20} aria-hidden="true" /><span>Back</span></button>
@@ -104,14 +107,11 @@ export function CleanLanding() {
   const chooseLink = <button type="button" className="clean-link" onClick={() => setChoosing(true)}>Choose Folders…</button>;
   let text;
   if (screen === "loading") {
-    text = <div className="clean-skeleton" role="status" aria-label="Loading your results">
-      <span className="clean-skel clean-skel-title" /><span className="clean-skel clean-skel-line" />
-      <div className="clean-actions"><button type="button" className="btn pri clean-xl" disabled>Review Results</button></div>
-    </div>;
+    text = <>{h1(view.waiting.title)}<p className="clean-sub clean-narrow" role="status">{view.waiting.detail}</p><Turning label="Loading" /></>;
   } else if (screen === "scanning" && view.scan) {
     text = <>{h1("Scanning")}<ScanProgress scan={view.scan} /></>;
   } else if (screen === "preparing") {
-    text = <>{h1("Preparing your review")}<p className="clean-sub" role="status">Grouping files by why they can go</p></>;
+    text = <>{h1("Preparing your review")}<p className="clean-sub" role="status">Grouping files by why they can go</p><Turning label="Preparing" /></>;
   } else if (screen === "choose") {
     text = <ChooseFolders choose={view.choose} title={h1("What to scan")} onBack={() => setChoosing(false)} onStart={() => { setChoosing(false); view.choose.start(); }} />;
   } else if (screen === "error" && view.error) {

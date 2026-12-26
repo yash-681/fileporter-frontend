@@ -17,7 +17,7 @@ import { FutureChip } from "./components/ui";
 import { WindowChrome } from "./components/WindowChrome";
 import { BrainHost } from "./brain/BrainHost";
 import { SetupScreen } from "./components/setup/SetupScreen";
-import { useSetup } from "./components/setup/setup";
+import { prepareStart, useSetup } from "./components/setup/setup";
 import "./styles/tokens.css";
 import "./styles/design.css";
 import "./styles/design-clean.css";
@@ -148,7 +148,7 @@ function ActivePageContent({ page: pageKey }: { page: PageKey }) {
 }
 
 function Shell() {
-  const { state, update, modal, closeModal, live, requestShortcut, go } = useApp();
+  const { state, update, modal, closeModal, live, requestShortcut, go, toast } = useApp();
   const contentRef = useRef<HTMLDivElement>(null);
   const settingUp = useSetup().active;
   // Settings is a window over the screen it was opened from, which stays visible behind it.
@@ -163,6 +163,7 @@ function Shell() {
     bootstrapBackend().then(
       ({ ping, capabilities, settings }) => {
         if (!active) return;
+        const updated = prepareStart(ping);
         startKnownScans();
         update((s) => {
           s.backend = { ping, capabilities };
@@ -172,6 +173,7 @@ function Shell() {
             else if (ping.os === "windows") s.plat = "win";
           }
         });
+        if (updated) toast(`FilePorter was updated to version ${updated}.`);
       },
       (error: unknown) => {
         console.error("Backend startup failed.", error);
@@ -179,7 +181,7 @@ function Shell() {
       },
     );
     return () => { active = false; };
-  }, [update]);
+  }, [update, toast]);
 
   useEffect(() => {
     document.body.classList.toggle("showspec", state.showSpec);

@@ -156,6 +156,9 @@ dialog::backdrop{background:rgba(5,7,12,.5)}
 .fp-sky .update-banner .flex-1{flex:1 1 100%;font-size:var(--t-small)}
 .fp-sky .update-banner b{font-weight:600;color:var(--ink)}
 .fp-sky .update-banner .small{font-size:14px}
+.fp-sky .update-steps{display:flex;flex-direction:column;gap:8px;margin-top:6px;max-width:470px;font-variant-numeric:tabular-nums}
+.fp-sky .update-steps .review-progress{flex:none;display:block;width:100%}
+.fp-sky .update-failed{color:var(--failed-text)}
 /* short windows: one line, so the page keeps room for its main button */
 @media (max-height:700px){.fp-sky .update-banner{flex-wrap:nowrap;margin:0 0 6px}.fp-sky .update-banner .flex-1{flex:1 1 0;min-width:0}.fp-sky .update-banner .small{display:none}.fp-sky .update-banner .btn{flex:none;height:28px;padding:0 12px}}
 /* the logo's tiles on black, filling the left end of the bar; the bar's edge line is drawn on top so it runs all the way round */

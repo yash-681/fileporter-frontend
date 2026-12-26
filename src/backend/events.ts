@@ -13,6 +13,7 @@ import type { TransferConflict } from "@bindings/TransferConflict";
 import type { TransferIncoming } from "@bindings/TransferIncoming";
 import type { TransferProgress } from "@bindings/TransferProgress";
 import type { TransferStateChanged } from "@bindings/TransferStateChanged";
+import type { UpdateProgress } from "@bindings/UpdateProgress";
 import { isDesktop } from "./call.ts";
 
 export interface EventPayloads {
@@ -31,6 +32,7 @@ export interface EventPayloads {
   "device://lost": DeviceLost;
   "folder://changed": FolderChanged;
   "rule://suggested": RuleSuggested;
+  "update://progress": UpdateProgress;
 }
 
 export type BackendEvent = {
@@ -41,7 +43,7 @@ type Handler = (event: BackendEvent) => void;
 const names: (keyof EventPayloads)[] = [
   "scan://progress", "scan://completed", "op://progress", "op://completed",
   "transfer://state", "transfer://progress", "transfer://conflict", "transfer://incoming",
-  "pair://result", "pair://incoming", "device://found", "device://updated", "device://lost", "folder://changed", "rule://suggested",
+  "pair://result", "pair://incoming", "device://found", "device://updated", "device://lost", "folder://changed", "rule://suggested", "update://progress",
 ];
 const handlers = new Map<string, Set<Handler>>();
 const globals = new Set<Handler>();

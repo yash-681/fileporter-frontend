@@ -43,6 +43,8 @@ export interface ChooseView {
 
 export interface CleanView {
   phase: "loading" | "never" | "scanning" | "error" | "ready";
+  /** What is being waited for while loading. */
+  waiting: { title: string; detail: string };
   data: CleanData;
   /** Results are shown while a fresh copy loads. */
   refreshing: boolean;
@@ -110,6 +112,9 @@ function useDesktopClean(): CleanView {
     // scans is derived from scansKey.
   }, [scansKey, foldersReady, ping]);
 
+  // A restart (Full Disk Access, an update) in the middle of a scan: start it again.
+  useEffect(() => { if (foldersReady && ping) live.resumeScan(available, ping); }, [foldersReady, ping]);
+
   const [adding, setAdding] = useState(false);
   const [chooseNote, setChooseNote] = useState<string>();
   const scan = (targets: typeof available) => {
@@ -155,7 +160,10 @@ function useDesktopClean(): CleanView {
   useEffect(() => { if (measured) brainAtRest(found, snap.selection.size); }, [measured, found, snap.selection.size]);
 
   const base = {
-    data: snap.data ?? EMPTY_DATA, refreshing: (snap.status === "loading" && !!snap.data) || (snap.junkBusy && !!snap.data),
+    data: snap.data ?? EMPTY_DATA, refreshing: (snap.status === "loading" && !!snap.data) || ((snap.junkBusy || snap.more) && !!snap.data),
+    waiting: !ping || !foldersReady ? { title: "Opening your saved data", detail: "This only takes a moment" }
+      : !snap.data ? { title: "Opening your results", detail: "Reading what the last scan found" }
+      : { title: "Still looking", detail: `Nothing found in your files so far. Measuring ${snap.junkBusy ? "app caches and leftovers of removed apps" : "folders that can be rebuilt"}` },
     scanAll: canScanHome(ping) ? () => { scanHome(ping).catch((e: unknown) => toast(toAppError(e).message)); } : null,
     error: null, scan: null, choose, preparing: snap.preparing, failedFolders: snap.runFolders, rescan: targets.length ? rescan : null,
     runNote: [snap.runFailed.length ? `Couldn’t scan ${snap.runFailed.join(", ")}. The results below don’t include ${snap.runFailed.length === 1 ? "it" : "them"}.` : "", snap.junkNote ?? ""].filter(Boolean).join(" ") || null,
@@ -203,7 +211,7 @@ function useDesktopClean(): CleanView {
   if (!scansKey) return { ...base, phase: "never" };
   if (snap.status === "error" && snap.error) return { ...base, phase: "error", error: { title: "We couldn’t load your results", message: snap.error.message, retry: live.reload, retryLabel: "Try Again" } };
   // Nothing found yet while junk is still being measured isn't "all clear".
-  if (!snap.data || (!found && snap.junkBusy)) return { ...base, phase: "loading" };
+  if (!snap.data || (!found && (snap.junkBusy || snap.more))) return { ...base, phase: "loading" };
   return { ...base, phase: "ready" };
 }
 
@@ -225,7 +233,7 @@ function useSampleClean(): CleanView {
   const rescan = () => { clearForced(); actions.startScan("your home folder"); };
   const trashLabel = state.plat === "mac" ? "Trash" : "Recycle Bin";
   const base = {
-    data: forced === "empty" ? EMPTY_DATA : data, refreshing: false, error: null, scan: null, preparing: false, failedFolders: [], scanAll: null, rescan, runNote: null, runAccess: false,
+    data: forced === "empty" ? EMPTY_DATA : data, refreshing: false, waiting: { title: "Opening your results", detail: "Reading what the last scan found" }, error: null, scan: null, preparing: false, failedFolders: [], scanAll: null, rescan, runNote: null, runAccess: false,
     choose: { rows: [{ id: "home", name: "Home folder", about: "Not scanned yet", ticked: true, fixed: true }], count: 1, toggle: () => {}, start: rescan, add: () => {}, adding: false },
     selection: sampleSelection(data), setSelection: setSampleSelection,
     dismiss: (item: CleanItem) => {

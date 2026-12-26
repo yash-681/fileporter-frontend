@@ -445,21 +445,36 @@
     await emit("e2e://report", { steps, errors, covered, calls, waits, agent: navigator.userAgent });
   }
 
-  // ---- A new installation: setup, with sharing held up and Full Disk Access turned on halfway, then the scan of everything ----
+  // ---- A new installation: Full Disk Access is turned on, the app restarts, sharing is held up like by the Keychain
+  // question, then the scan of everything. This runs once in each of the two starts; only the second one reports. ----
   async function runSetup() {
     const row = (name) => all(".setup li").find((li) => norm(li.textContent).includes(name));
     const waits = (name) => until(() => /Waiting for you/.test(row(name)?.textContent ?? ""), `“${name}” to wait for me`, 12000);
-    await step("Setup is on screen while sharing is held up", async () => {
+    const status = () => window.__TAURI_INTERNALS__.invoke("startup_status");
+    if ((await status()).fullDiskAccess === "restricted") {
+      await title("Setting things up for you", 10000);
+      await waits("Getting access to your files");
+      await until(() => find("Open System Settings"), "the button");
+      await emit("e2e://shot", "setup-access");
+      await sleep(2500);
+      expect((await status()).sharing === "starting" && !/keychain/i.test(bodyText()), "the Keychain was asked about before the restart");
+      await log("DISK access-granted");
+      await until(() => find("Restart FilePorter"), "the restart button", 8000);
+      await emit("e2e://shot", "setup-restart");
+      await sleep(800);
+      expect(!calls.files_scan, "a scan was started that the restart cuts off");
+      await log("restarting");
+      find("Restart FilePorter").click();
+      return;
+    }
+    await step("After the restart, setup is there again and asks only about the Keychain", async () => {
       await title("Setting things up for you", 10000);
       await waits("Getting file sharing ready");
       expect(/keychain/i.test(bodyText()), "it doesn't say why");
+      expect(!find("Open System Settings"), "Full Disk Access was asked for twice");
       return `${Math.round(performance.now())} ms after the page opened`;
     });
     await emit("e2e://shot", "setup-keychain");
-    await step("It asks for Full Disk Access", async () => { await waits("Getting access to your files"); await until(() => find("Open System Settings"), "the button"); });
-    await emit("e2e://shot", "setup-access");
-    await sleep(800);
-    await log("DISK access-granted");
     await step("It goes on by itself and scans the whole home folder", async () => {
       await title(/^Scanning$|GB$|MB$|KB$/, 15000);
       await until(() => find("Review results"), "the results", 90000);
@@ -470,6 +485,24 @@
     });
     await emit("e2e://shot", "setup-results");
     await sleep(1500);
+    await emit("e2e://report", { steps, errors, covered, calls, waits: [], agent: navigator.userAgent });
+  }
+
+  // ---- An update: the real check and the real download of the newest release; test builds stop before installing it ----
+  async function runUpdate() {
+    let seen = [], opened = performance.now();
+    await step("The newest release is found", async () => { await until(() => /is available/.test(bodyText()), "the offer", 60000); return `${((performance.now() - opened) / 1000).toFixed(1)} s after the page opened`; });
+    await step("Every stage of the update is on screen", async () => {
+      find("Update Now").click();
+      const began = performance.now();
+      await until(() => {
+        const text = norm(document.querySelector(".update-steps [role=status]")?.textContent);
+        if (text && text !== seen.at(-1)?.text) { seen.push({ text, at: ((performance.now() - began) / 1000).toFixed(1) }); if (/\(\d\d%\)/.test(text)) void emit("e2e://shot", "update-progress"); }
+        return /restarting|Nothing was changed/.test(bodyText());
+      }, "the end of the update", 90000);
+      expect(seen.some((s) => /^Downloading: .* of .* MB \(\d+%\)$/.test(s.text)) && /restarting/.test(bodyText()), JSON.stringify(seen));
+      return seen.map((s) => `${s.at} s ${s.text}`).join("; ").slice(0, 1500);
+    });
     await emit("e2e://report", { steps, errors, covered, calls, waits: [], agent: navigator.userAgent });
   }
 
@@ -489,7 +522,7 @@
     }
   }
 
-  (CFG.role === "peer" ? runPeer() : CFG.role === "setup" ? runSetup() : runMain()).catch(async (e) => {
+  (CFG.role === "peer" ? runPeer() : CFG.role === "setup" ? runSetup() : CFG.role === "update" ? runUpdate() : runMain()).catch(async (e) => {
     await log(`✘ stopped: ${e.message}`);
     if (CFG.role !== "peer") await emit("e2e://report", { steps: [...steps, { name: "The run itself", status: "fail", detail: e.message, extra: [], ms: 0 }], errors, covered });
   });

@@ -222,7 +222,7 @@ await check("REG-07", "Update banner “Later” dismisses it", () => use("/?pag
   const later = page.getByRole("button", { name: /^Later$/ });
   if (!(await later.count())) return "no update banner in fixtures";
   await later.click(); await page.waitForTimeout(400);
-  expect(!(await page.getByRole("button", { name: /Restart to update/ }).count()), "banner still visible");
+  expect(!(await page.getByRole("button", { name: /Update Now/ }).count()), "banner still visible");
 }));
 
 await check("REG-08", "Folder choice and device/history expanders open", () => use("/?page=scan", {}, async (page) => {

@@ -55,9 +55,11 @@ export interface LiveSnapshot {
   junkMeasured: { at: string; cached: boolean } | null;
   /** True while the junk measuring (or its refresh) is running, so the screen can say "Updating…" and offer Cancel. */
   junkBusy: boolean;
+  /** The results are shown, and folders that can be rebuilt are still being looked for. */
+  more: boolean;
 }
 
-let snap: LiveSnapshot = { key: "", status: "idle", data: null, error: null, run: null, runError: null, runFailed: [], runFolders: [], preparing: false, selection: new Set(), junkNote: null, junkMeasured: null, junkBusy: false };
+let snap: LiveSnapshot = { key: "", status: "idle", data: null, error: null, run: null, runError: null, runFailed: [], runFolders: [], preparing: false, selection: new Set(), junkNote: null, junkMeasured: null, junkBusy: false, more: false };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<LiveSnapshot>) => { snap = { ...snap, ...patch }; listeners.forEach((listener) => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); startWatching(); return () => { listeners.delete(listener); }; };
@@ -95,14 +97,16 @@ async function loadKind(scanId: string, kind: SuggestionKind) {
   return { items, count, bytes, checked };
 }
 
-async function loadScan(scan: ScanSummary, ping: PingResponse | null | undefined): Promise<ScanResult | null> {
+/** Folders a tool can rebuild. On a whole computer this takes far longer than all the rest. */
+const loadRegenerable = (scanId: string, ping: PingResponse | null | undefined) => hasCommand(ping, "regenerable_folders_list")
+  ? api.regenerableFoldersList({ scanId }).then((value) => value.items).catch(() => [])
+  : Promise.resolve([]);
+
+async function loadScan(scan: ScanSummary): Promise<ScanResult | null> {
   try {
     const kinds = await Promise.all(KINDS.map((kind) => loadKind(scan.scanId, kind)));
-    const regenerable = hasCommand(ping, "regenerable_folders_list")
-      ? await api.regenerableFoldersList({ scanId: scan.scanId }).then((value) => value.items).catch(() => [])
-      : [];
     return {
-      scanId: scan.scanId, finishedAt: scan.finishedAt, folderName: scan.folderName, regenerable,
+      scanId: scan.scanId, finishedAt: scan.finishedAt, folderName: scan.folderName, regenerable: [],
       duplicatesChecked: kinds[0].checked,
       suggestions: Object.fromEntries(KINDS.map((kind, index) => [kind, kinds[index]])),
     };
@@ -117,23 +121,44 @@ async function loadScan(scan: ScanSummary, ping: PingResponse | null | undefined
 async function load(scans: ScanSummary[], ping: PingResponse | null | undefined, key: string) {
   const id = ++generation;
   const sameKey = key === snap.key;
-  set({ key, status: "loading", error: null, ...(sameKey ? {} : { data: null }) });
+  set({ key, status: "loading", error: null, more: false, ...(sameKey ? {} : { data: null }) });
   try {
     if (!hasCommand(ping, "suggestions_list")) {
       throw { code: "E_INVALID_INPUT", message: "This version of FilePorter can’t list clean-up suggestions. Update FilePorter to use Clean.", retryable: false } satisfies AppError;
     }
-    const results = (await Promise.all(scans.map((scan) => loadScan(scan, ping)))).filter((value): value is ScanResult => !!value);
+    const folders = scans.map((scan) => loadRegenerable(scan.scanId, ping));
+    const results = (await Promise.all(scans.map(loadScan))).filter((value): value is ScanResult => !!value);
     if (id !== generation) return;
+    const addFolders = async () => {
+      const found = new Map((await Promise.all(folders)).map((items, index) => [scans[index].scanId, items]));
+      return results.map((result) => ({ ...result, regenerable: found.get(result.scanId) ?? [] }));
+    };
+    if (sameKey && snap.data) {
+      // What is on screen stays until everything is read again, so nothing in it comes and goes.
+      const complete = await addFolders();
+      if (id !== generation) return;
+      results.splice(0, results.length, ...complete);
+    }
+    const progressive = !(sameKey && snap.data);
     lastResults = results;
     const data = buildCleanData(results, extras);
     const keys = new Set(data.categories.flatMap((category) => category.items.map((item) => item.key)));
     // A reload of the same results keeps the user's choices; new results start from the evidence-backed selection.
     const selection = sameKey && snap.data ? new Set([...snap.selection].filter((itemKey) => keys.has(itemKey))) : preselection(data);
     extras.forEach((item) => knownExtras.add(item.key));
-    set({ status: "ready", data, selection, preparing: false });
+    set({ status: "ready", data, selection, preparing: false, more: progressive });
+    if (!progressive) return;
+    const complete = await addFolders();
+    if (id !== generation || !snap.data) return;
+    lastResults = complete;
+    set({ more: false });
+    if (!complete.some((result) => result.regenerable.length)) return;
+    const all = buildCleanData(complete, extras), suggested = preselection(all);
+    const now = new Set(all.categories.flatMap((category) => category.items.map((item) => item.key)));
+    set({ data: all, selection: new Set([...[...snap.selection].filter((itemKey) => now.has(itemKey)), ...[...suggested].filter((itemKey) => !keys.has(itemKey) && !knownExtras.has(itemKey))]) });
   } catch (e) {
     if (id !== generation) return;
-    set({ status: "error", error: toAppError(e), preparing: false });
+    set({ status: "error", error: toAppError(e), preparing: false, more: false });
   }
 }
 
@@ -211,9 +236,28 @@ const runningId = (e: unknown) => {
   return error.code === "E_INVALID_INPUT" && details && typeof details === "object" && !Array.isArray(details) && typeof details.operationId === "string" ? details.operationId : null;
 };
 
+/** The folders of a scan that is running. Still there at the next start: FilePorter was closed in the middle of it. */
+const RUNNING = "fileporter.scanRunning.v1";
+const noteRunning = (value: { ids: string[]; resumed: boolean } | null) => {
+  try { if (value) localStorage.setItem(RUNNING, JSON.stringify(value)); else localStorage.removeItem(RUNNING); } catch { /* it just isn't resumed */ }
+};
+
+/** Starts a scan again that a restart cut off. Only once, so a scan that brings the app down can't do so forever. */
+export function resumeScan(folders: GrantedFolder[], ping: PingResponse | null | undefined) {
+  if (snap.run) return;
+  let cut: unknown = null;
+  try { cut = JSON.parse(localStorage.getItem(RUNNING) ?? "null"); } catch { /* unreadable: nothing to resume */ }
+  if (!cut) return;
+  noteRunning(null);
+  const { ids, resumed } = cut as { ids?: unknown; resumed?: unknown };
+  if (resumed || !Array.isArray(ids)) return;
+  void startScan(folders.filter((folder) => ids.includes(folder.id)), ping, true);
+}
+
 /** Scans each location with the existing scan job, one after another, then checks it for identical copies. */
-export async function startScan(folders: GrantedFolder[], ping: PingResponse | null | undefined) {
+export async function startScan(folders: GrantedFolder[], ping: PingResponse | null | undefined, resumed = false) {
   if (snap.run || !folders.length) return;
+  noteRunning({ ids: folders.map((folder) => folder.id), resumed });
   cancelled = false;
   set({ runError: null, runFailed: [], runFolders: [], run: { index: 0, folders: folders.map((folder) => ({ id: folder.id, name: folder.displayName, status: "waiting", files: 0 })) } });
   const failed: { name: string; error: AppError }[] = [];
@@ -254,6 +298,7 @@ export async function startScan(folders: GrantedFolder[], ping: PingResponse | n
       else { failed.push({ name: folder.displayName, error }); patchFolder({ status: "failed", reason: error.message }); }
     }
   }
+  noteRunning(null);
   const all = failed.length === folders.length;
   const ended = snap.run as ScanRun | null;
   set({ run: null, runError: all && failed[0] ? failed[0].error : null, runFailed: all ? [] : failed.map((entry) => entry.name), runFolders: all && ended ? ended.folders : [], preparing: !all && !cancelled });

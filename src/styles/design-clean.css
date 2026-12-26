@@ -12,7 +12,6 @@
 .fp-sky .fp-grouptext{display:flex;flex-direction:column;gap:1px;line-height:1.2}
 .fp-sky .fp-grouptext small{font-size:var(--t-small);font-weight:400;color:var(--ink-dim)}
 .fp-sky .fp-grouprow{min-height:var(--row-h)}
-.fp-sky .clean-skel{background:var(--control-quiet)}
 
 /* ---- review: the column is a flex box, the list scrolls, the foot stays ---- */
 .fp-sky .content:has(.review-page:not(.review-portal)){overflow:hidden;-webkit-mask-image:none;mask-image:none}

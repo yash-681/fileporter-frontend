@@ -21,10 +21,6 @@
 .clean-page .clean-note{margin:14px 0 0;max-width:460px;color:var(--warn);font-size:12px}
 .clean-page .clean-progress{width:260px;height:4px;margin:16px auto 0;border-radius:2px;background:var(--track);overflow:hidden}
 .clean-page .clean-progress i{display:block;height:100%;background:var(--acc);border-radius:2px;transition:width .25s linear}
-.clean-page .clean-skeleton{display:flex;flex-direction:column;align-items:center}
-.clean-page .clean-skel{display:block;border-radius:6px;background:var(--surf2);animation:clean-pulse 1.2s ease-in-out infinite}
-.clean-page .clean-skel-title{width:220px;height:32px}
-.clean-page .clean-skel-line{width:260px;height:14px;margin-top:12px}
 .clean-page .clean-foot{flex:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:0 20px 20px;color:var(--ink3);font-size:12px;text-align:center}
 @keyframes clean-pulse{50%{opacity:.45}}
 @media (max-height:760px){.clean-page .clean-hero{width:min(380px,100%)}}
@@ -159,7 +155,7 @@
 .review-page .review-dialog-hint{margin:0;color:var(--ink3);font-size:12px}
 
 @media (prefers-reduced-motion:reduce){
-  .clean-page .clean-skel,.review-page .review-skel{animation:none}
+  .review-page .review-skel{animation:none}
   .clean-page .clean-progress i,.review-page .review-progress i{transition:none}
   .review-page .review-bar,.review-page .review-drawer{animation:none}
 }

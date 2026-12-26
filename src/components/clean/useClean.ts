@@ -16,6 +16,7 @@ import { brainAtRest } from "./brain";
 import { saveSkippedFolders, skippedFolders } from "./choice";
 import { EMPTY_DATA, ago, isInside, plural, size, type CleanData, type CleanItem } from "./model";
 import * as live from "./liveStore";
+import { canScanHome, scanHome } from "./scanHome";
 import { hideSample, resetSample, sampleData, sampleSelection, setSampleSelection, showSample, useSampleState } from "./sample";
 
 export interface ScanView {
@@ -53,6 +54,8 @@ export interface CleanView {
   preparing: boolean;
   /** How each folder ended when a run failed. */
   failedFolders: live.ScanFolder[];
+  /** Allows the home folder and scans it; null when the backend can't do that without a folder picker. */
+  scanAll: (() => void) | null;
   /** Scan again (the folders ticked in "What to scan"). */
   rescan: (() => void) | null;
   /** Locations the last run couldn't scan, while others worked. */
@@ -86,7 +89,7 @@ function useDesktopClean(): CleanView {
   const breakdown = useIndexedBreakdown(granted.folders, 0);
   const known = useKnownScans();
   const volumes = useVolumeStorage(ping);
-  useEffect(() => { live.ensureJunk(ping, caps?.trashLabel ?? "Trash"); }, [ping]);
+  useEffect(() => { void live.ensureJunk(ping, caps?.trashLabel ?? "Trash"); }, [ping]);
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(skippedFolders);
   const folders = granted.folders ?? [];
   const available = folders.filter((folder) => folder.available);
@@ -153,6 +156,7 @@ function useDesktopClean(): CleanView {
 
   const base = {
     data: snap.data ?? EMPTY_DATA, refreshing: (snap.status === "loading" && !!snap.data) || (snap.junkBusy && !!snap.data),
+    scanAll: canScanHome(ping) ? () => { scanHome(ping).catch((e: unknown) => toast(toAppError(e).message)); } : null,
     error: null, scan: null, choose, preparing: snap.preparing, failedFolders: snap.runFolders, rescan: targets.length ? rescan : null,
     runNote: [snap.runFailed.length ? `Couldn’t scan ${snap.runFailed.join(", ")}. The results below don’t include ${snap.runFailed.length === 1 ? "it" : "them"}.` : "", snap.junkNote ?? ""].filter(Boolean).join(" ") || null,
     runAccess: snap.runFailed.length > 0,
@@ -221,7 +225,7 @@ function useSampleClean(): CleanView {
   const rescan = () => { clearForced(); actions.startScan("your home folder"); };
   const trashLabel = state.plat === "mac" ? "Trash" : "Recycle Bin";
   const base = {
-    data: forced === "empty" ? EMPTY_DATA : data, refreshing: false, error: null, scan: null, preparing: false, failedFolders: [], rescan, runNote: null, runAccess: false,
+    data: forced === "empty" ? EMPTY_DATA : data, refreshing: false, error: null, scan: null, preparing: false, failedFolders: [], scanAll: null, rescan, runNote: null, runAccess: false,
     choose: { rows: [{ id: "home", name: "Home folder", about: "Not scanned yet", ticked: true, fixed: true }], count: 1, toggle: () => {}, start: rescan, add: () => {}, adding: false },
     selection: sampleSelection(data), setSelection: setSampleSelection,
     dismiss: (item: CleanItem) => {

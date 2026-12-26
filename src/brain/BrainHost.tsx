@@ -26,12 +26,13 @@ const textPad = () => {
 
 const now = (scene: SceneName): BrainState => ({ scene, ...brainBlocks() });
 
-export function BrainHost() {
+/** `show` puts one scene up whatever page is open (the setup screen). */
+export function BrainHost({ show }: { show?: SceneName }) {
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<BrainStage | null>(null);
   const scene = useRef<SceneName>("clean");
   const { state } = useApp();
-  scene.current = sceneFor(state.page, scene.current);
+  scene.current = show ?? sceneFor(state.page, scene.current);
 
   useEffect(() => {
     const el = host.current;
@@ -76,7 +77,7 @@ export function BrainHost() {
     };
   }, []);
 
-  useEffect(() => { stage.current?.update(now(scene.current)); }, [state.page]);
+  useEffect(() => { stage.current?.update(now(scene.current)); }, [state.page, show]);
 
   return <div className="fp-brain" ref={host} aria-hidden="true" />;
 }

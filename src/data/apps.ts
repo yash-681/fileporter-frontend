@@ -29,8 +29,10 @@ export interface SampleApp {
   /** The real app icon (a PNG data URL) when the backend has one. */
   icon?: string;
   running: boolean;
-  /** Belongs to the system: macOS asks for an administrator password before it goes to the Trash. */
+  /** Belongs to the system: macOS asks for an administrator password before it goes to the Trash, Windows for permission. */
   needsAdmin?: boolean;
+  /** Its own uninstaller removes it (Windows), so there is no Undo: the app has to be installed again. */
+  uninstaller?: boolean;
   files: SampleAppFile[];
 }
 

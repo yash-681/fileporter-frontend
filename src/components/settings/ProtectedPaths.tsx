@@ -97,7 +97,8 @@ export function ProtectedPathsGroup({ active }: { active: boolean }) {
       </div>
       {error && <p className="st-error" role="alert">{error}</p>}
       {full && <p className="st-note-muted">The list is full ({list?.limit.toLocaleString()}). Remove something to add more.</p>}
-      <p className="st-note-muted">Built in: system folders and sensitive Library folders (Keychains, Messages, Mail, Safari…) are always protected and can't be removed.</p>
+      <p className="st-note-muted">{mac ? "Built in: system folders and sensitive Library folders (Keychains, Messages, Mail, Safari…) are always protected and can't be removed."
+        : "Built in: Windows and Program Files folders, saved passwords and security keys are always protected and can't be removed."}</p>
     </SettingsGroup>
   </>;
 }

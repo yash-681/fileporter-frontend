@@ -6,6 +6,7 @@ import type { SuggestionItem } from "@bindings/SuggestionItem";
 import type { SuggestionKind } from "@bindings/SuggestionKind";
 import type { RegenerableFolder } from "@bindings/RegenerableFolder";
 import { inferFileKind } from "../../lib/categoryFiles";
+import { SYSTEM_ASKS } from "../../lib/osWords";
 
 export type CleanCategoryId = "duplicates" | "temporary" | "developer" | "installer" | "large" | "old" | "junk" | "leftovers" | "system";
 /** The three groups the landing's breakdown links name. */
@@ -28,7 +29,7 @@ export const CATEGORY_DEFS: CleanCategoryDef[] = [
   { id: "developer", name: "Developer files", description: "Build output and packages you can rebuild", icon: Code2, group: "unnecessary", preselect: true },
   { id: "junk", name: "System junk", description: "App caches and logs. Apps make these again", icon: Eraser, group: "unnecessary", preselect: true },
   { id: "leftovers", name: "Leftovers from removed apps", description: "Settings and data of apps you removed", icon: PackageX, group: "unnecessary", preselect: false },
-  { id: "system", name: "System-wide junk", description: "Asks for your password. Can’t be undone", icon: ShieldAlert, group: "unnecessary", preselect: false },
+  { id: "system", name: "System-wide junk", description: `${SYSTEM_ASKS.short}. Can’t be undone`, icon: ShieldAlert, group: "unnecessary", preselect: false },
   { id: "installer", name: "Installers", description: "Setup files you rarely need twice", icon: Download, group: "unnecessary", preselect: false },
   { id: "large", name: "Large files", description: "Over 500 MB. Look through them first", icon: HardDrive, group: "large", preselect: false },
   { id: "old", name: "Old files", description: "Not changed for over a year", icon: Archive, group: "large", preselect: false },

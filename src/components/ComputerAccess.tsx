@@ -11,6 +11,7 @@ import { toAppError } from "../backend/call";
 import { onBackendEvent, track } from "../backend/events";
 import { hasCommand } from "../backend/features";
 import { cx } from "../lib/cx";
+import { onWindows, pickerButton } from "../lib/osWords";
 import { useApp } from "../state/AppContext";
 import { InfoTip, StatusMark, type DupTone } from "./DuplicateParts";
 
@@ -224,7 +225,7 @@ export function ComputerAccessSection({ access }: { access: ComputerAccess }) {
     if (!folder) { setNotice({ tone: "info", text: "No folder chosen. Nothing changed." }); return; }
     const existed = before.has(folder.id);
     if (mode === "home" && home?.path && !samePath(folder.path, home.path)) {
-      if (existed) setNotice({ tone: "warn", text: <>You chose {path(folder)}, which already had access, not your home folder. Nothing changed. Open <b>{home.path}</b> in the picker, then click Open.</> });
+      if (existed) setNotice({ tone: "warn", text: <>You chose {path(folder)}, which already had access, not your home folder. Nothing changed. Open <b>{home.path}</b> in the picker, then click {pickerButton()}.</> });
       else setMismatch(folder);
       return;
     }
@@ -265,7 +266,7 @@ export function ComputerAccessSection({ access }: { access: ComputerAccess }) {
           {homeGranted ? <Check size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />} {homeGranted ? "Computer access granted" : busy === "home" ? "Waiting for picker…" : "Grant computer access"}</button>
       </div>
     </div>
-    {busy === "home" && home?.path && <p className="ovx-access-hint" role="status">In the window that opened, click <b>{home.path.split(/[\\/]/).filter(Boolean).pop()}</b> under Locations in its sidebar (your home folder, {home.path}), then click Open. That gives FilePorter access to Desktop, Documents, Downloads, Pictures, Movies, Music and your other folders.</p>}
+    {busy === "home" && home?.path && <p className="ovx-access-hint" role="status">In the window that opened, {onWindows() ? <>go to <b>{home.path}</b></> : <>click <b>{home.path.split(/[\\/]/).filter(Boolean).pop()}</b> under Locations in its sidebar (your home folder, {home.path})</>}, then click {pickerButton()}. That gives FilePorter access to Desktop, Documents, Downloads, Pictures, Movies, Music and your other folders.</p>}
     {notice && <div className={cx("cxa-note", notice.tone === "ok" && "ok", notice.tone === "warn" && "warn")} role="status">
       {notice.tone === "ok" ? <Check size={13} aria-hidden="true" /> : notice.tone === "warn" ? <AlertTriangle size={13} aria-hidden="true" /> : <Info size={13} aria-hidden="true" />}<span>{notice.text}</span>
       <button type="button" className="dup-dismiss" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={13} aria-hidden="true" /></button></div>}
@@ -284,6 +285,7 @@ export function ComputerAccessSection({ access }: { access: ComputerAccess }) {
 
 /** The native picker can't be opened at a given folder (handoff B-14), so its title names the folder to pick. */
 export function homePickerTitle(homePath?: string | null) {
+  if (onWindows()) return `To give FilePorter access to all your files, ${homePath ? `go to ${homePath}` : "open your user folder"}, then click ${pickerButton()}`;
   return `To give FilePorter access to all your files, click ${homePath ? `“${homePath.split(/[\\/]/).filter(Boolean).pop()}” under Locations` : "your home folder"}, then click Open`;
 }
 

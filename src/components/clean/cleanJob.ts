@@ -11,6 +11,7 @@ import { track } from "../../backend/events";
 import { collectPages } from "../../backend/paging";
 import { stopJunk } from "../junk/JunkOptimize";
 import { undoRun } from "../junk/undoRun";
+import { SYSTEM_ASKS } from "../../lib/osWords";
 import { brainRunning } from "./brain";
 import { actionBytes, categoriesOf, itemsOf, type FilePlan } from "./filePlans";
 import { idsOf, rememberJunk, type JunkPart, type JunkPrep } from "./junkClean";
@@ -214,7 +215,7 @@ async function runSystem(system: CleanItem[], out: Collector) {
   const result = await api.junkSystemClean({ ids: idsOf(system, "system") });
   out.done("system", result.removed, result.removedBytes);
   if (result.removed > 0) { out.went.add("forGood"); if (!result.skipped) system.forEach((item) => out.keys.add(item.key)); }
-  if (result.cancelled) { out.leave("partial", system.length, system.map((item) => item.name), "You closed the password request"); return; }
+  if (result.cancelled) { out.leave("partial", system.length, system.map((item) => item.name), SYSTEM_ASKS.closed); return; }
   for (const { reason, count } of result.skippedReasons) out.leave("partial", count, [], `System-wide files: ${reason}`);
   if (!result.removed && !result.skipped) out.leave("partial", system.length, system.map((item) => item.name), "Nothing old enough to remove");
 }

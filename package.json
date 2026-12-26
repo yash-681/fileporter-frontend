@@ -14,6 +14,10 @@
     "e2e:junk": "node e2e/junk.mjs",
     "e2e:apps": "node e2e/apps.mjs",
     "e2e:sharing": "node e2e/sharing.mjs",
+    "e2e:setup": "node e2e/setup.mjs",
+    "e2e:windows": "node e2e/windows/checks.mjs",
+    "e2e:windows:serve": "node e2e/windows/serve.mjs 1455",
+    "e2e:windows:crawl": "node e2e/windows/crawl.mjs reports/.e2e-windows",
     "e2e:desktop": "node e2e/desktop/run.mjs"
   },
   "dependencies": {

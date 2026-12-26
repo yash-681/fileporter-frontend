@@ -100,6 +100,10 @@ export function AskScreen({ apps, chk, plat, check, handling, onHandling, onConf
   const names = (ids: string[]) => nameList(apps.filter((a) => ids.includes(a.id)).map((a) => a.name));
   const leftIds = Object.keys(check.left);
   const locked = whole.filter((a) => a.needsAdmin);
+  // Windows: the app's own uninstaller removes it; only its other files are moved.
+  const own = whole.filter((a) => a.uninstaller);
+  const moves = going.some((a) => removesOf(a, chk).length > (removesApp(a, chk) && a.uninstaller ? 1 : 0));
+  const amount = fmt(check.status === "ready" ? check.bytes : sum(going.flatMap((a) => removesOf(a, chk))));
   return (
     <Screen title={`Remove ${whatGoes(apps, chk)}?`} titleRef={title} onBack={onBack}
       sub={kept > 0 ? (dataGoes ? `Some settings and data stay on ${here}` : `Settings and data stay on ${here}`)
@@ -107,7 +111,7 @@ export function AskScreen({ apps, chk, plat, check, handling, onHandling, onConf
       foot={<>
         <div className="apps-btns">
           <button ref={main} type="button" className="btn pri" disabled={check.status !== "ready" || nothing} aria-busy={checking} onClick={onConfirm}>
-            {checking ? "Checking…" : `Move ${whole.length || "Files"} to ${handling === "reviewFolder" ? "Review Folder" : bin}, ${fmt(check.status === "ready" ? check.bytes : sum(going.flatMap((a) => removesOf(a, chk))))}`}
+            {checking ? "Checking…" : own.length ? `Remove ${plural(whole.length, "App")}, ${amount}` : `Move ${whole.length || "Files"} to ${handling === "reviewFolder" ? "Review Folder" : bin}, ${amount}`}
           </button>
           <button type="button" className="btn" onClick={onBack}>Cancel</button>
         </div>
@@ -115,17 +119,19 @@ export function AskScreen({ apps, chk, plat, check, handling, onHandling, onConf
           {checking ? "Checking what can be removed…"
             : check.status === "error" ? <span className="err">Couldn’t check what can be removed. {check.error}</span>
             : check.open.length ? <span className="warn">{names(check.open)} {check.open.length === 1 ? "is" : "are"} open and can’t be removed until you quit {check.open.length === 1 ? "it" : "them"}.{!nothing && " The rest can go now."}</span>
-            : `${apps.length === 1 ? `${apps[0].name} isn’t open.` : "None of these apps is open."} ${handling === "reviewFolder" ? `You can look through ${them} on your Desktop.` : `You can put ${them} back until you empty the ${bin}.`}`}
+            : `${apps.length === 1 ? `${apps[0].name} isn’t open.` : "None of these apps is open."} ${own.length ? `To get ${apps.length === 1 ? "it" : "an app"} back later, install it again.` : handling === "reviewFolder" ? `You can look through ${them} on your Desktop.` : `You can put ${them} back until you empty the ${bin}.`}`}
           {(check.status === "error" || check.open.length > 0) && <> <button type="button" className="apps-link" onClick={check.onRecheck}>Check Again</button></>}
         </div>
-        {locked.length > 0 && (handling === "trash"
+        {own.length > 0 && <p className="apps-foot-line">{own.length === 1 ? `${own[0].name}’s own uninstaller removes it` : "Each app’s own uninstaller removes it"} and may ask you something.{moves && ` The other files go to ${handling === "reviewFolder" ? "a review folder" : `the ${bin}`}.`}</p>}
+        {locked.length > 0 && own.length > 0 && <p className="apps-foot-line">Windows will ask for permission to remove {nameList(locked.map((a) => a.name))}.</p>}
+        {locked.length > 0 && !own.length && (handling === "trash"
           ? <p className="apps-foot-line">macOS will ask for an administrator password to remove {nameList(locked.map((a) => a.name))}. FilePorter never sees it.</p>
           : <p className="apps-foot-line warn">{nameList(locked.map((a) => a.name))} can only go to the {bin}, not to a review folder.</p>)}
         {leftIds.length > 0 && <p className="apps-foot-line warn">Some files of {names(leftIds)} can’t be moved and will stay.</p>}
         {dataGoes && <p className="apps-foot-line warn">Settings and sign-in data will also be removed. You may need to sign in again if you reinstall.</p>}
         {kept > 0 && <p className="apps-foot-line">{fmt(kept)} of settings and sign-in data is kept.</p>}
       </>}>
-      <ul className="apps-lines" aria-label={`Moving to the ${handling === "reviewFolder" ? "review folder" : bin}`}>
+      <ul className="apps-lines" aria-label={own.length ? "What will be removed" : `Moving to the ${handling === "reviewFolder" ? "review folder" : bin}`}>
         {apps.map((a) => {
           const open = check.open.includes(a.id), files = removesOf(a, chk);
           return (
@@ -138,12 +144,12 @@ export function AskScreen({ apps, chk, plat, check, handling, onHandling, onConf
           );
         })}
       </ul>
-      <fieldset className="apps-where">
-        <legend>Where they go</legend>
+      {(!own.length || moves) && <fieldset className="apps-where">
+        <legend>{own.length ? "Where the other files go" : "Where they go"}</legend>
         {([["trash", `Move to the ${bin}`], ["reviewFolder", "Move to a review folder on the Desktop"]] as [JunkHandling, string][]).map(([id, label]) => (
           <label key={id}><input type="radio" name="apps-where" checked={handling === id} onChange={() => onHandling(id)} />{label}</label>
         ))}
-      </fieldset>
+      </fieldset>}
     </Screen>
   );
 }
@@ -159,6 +165,7 @@ export function RunScreen() {
   const pct = progress && total ? Math.min(100, Math.round((progress.done / total) * 100)) : null;
   const share = shares(run);
   const password = run.handling === "trash" && lines.some(({ app }) => app.needsAdmin && removesApp(app, run.chk));
+  const own = lines.some(({ app }) => app.uninstaller && removesApp(app, run.chk));
   const now = share.findIndex((s) => s < 1);
   const state = (i: number) => progress?.checking ? "Checking"
     : share[i] === 1 ? (progress?.clean ? "Done" : "Checking")
@@ -173,7 +180,8 @@ export function RunScreen() {
       </div>}
       foot={<>
         {run.stop && <div className="apps-btns"><button type="button" className="btn" disabled={stopping || progress?.checking} onClick={stopRemoval}>{stopping ? "Stopping…" : "Stop"}</button></div>}
-        {password && <p className="apps-foot-line">If macOS asks for a password or to allow Finder, answer it to go on.</p>}
+        {own && <p className="apps-foot-line">If Windows asks for permission, or an uninstaller asks something, answer it to go on.</p>}
+        {password && !own && <p className="apps-foot-line">If macOS asks for a password or to allow Finder, answer it to go on.</p>}
         <p className="apps-foot-line">You can use the other tabs meanwhile.</p>
       </>}>
       <ul className="apps-lines">
@@ -243,6 +251,10 @@ export function ResultScreen({ plat, installed, onRetry, onHistory, explain }: {
   const changed = result.freed > 0 || (result.moved ?? 0) > 0;
   const canUndo = result.undoable && !elsewhere && (!undone || undone.retry > 0);
   const canRetry = !undone && !elsewhere && again.length > 0;
+  const uninstalled = result.uninstalled ?? 0;
+  const files = result.freed - uninstalled;
+  const own = uninstalled > 0;
+  const reinstall = `To get ${removed.length === 1 ? removed[0].name : "an app"} back, install it again.`;
 
   const head = elsewhere ? { title: "Undone", sub: removed.length === 1 ? "The app is installed again" : "The apps are installed again", mark: "undone" as Mark }
     : undone ? (undone.restored > 0
@@ -273,7 +285,7 @@ export function ResultScreen({ plat, installed, onRetry, onHistory, explain }: {
         {!undone && !elsewhere && <>
           {changed && (
             <p className="apps-foot-line">
-              {fmt(result.freed)} moved {where}.{!result.undoable && ` ${run.handling === "reviewFolder" ? "You can find it there." : `Open the ${bin} to put it back.`}`}{result.keptData && " Settings and data were kept."}
+              {files > 0 || !own ? `${fmt(files)} moved ${where}.` : ""}{files > 0 && !result.undoable && ` ${run.handling === "reviewFolder" ? "You can find it there." : `Open the ${bin} to put it back.`}`}{own && ` ${reinstall}`}{result.keptData && " Settings and data were kept."}
             </p>
           )}
           {removed.length > 0 && result.error && <p className="apps-foot-line err" role="alert">{result.error}</p>}

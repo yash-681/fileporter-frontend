@@ -1,0 +1,13 @@
+/* The setup screen: Clean's column, centred in the window, with nothing else around it. */
+/* The 6px keep focus rings whole at the left edge. */
+.fp-sky main.setup{left:calc(var(--col-left) - 6px);width:calc(var(--col-w) + 12px);padding:0 6px;top:28px;justify-content:center;align-items:flex-start;overflow:hidden auto;animation:fp-in .42s cubic-bezier(.2,.8,.2,1)}
+.fp-sky main.setup>*{flex:none}
+.fp-sky main.setup h1{margin:0;font-size:50px;line-height:1.05;letter-spacing:-.04em;font-weight:600;color:var(--ink);text-wrap:balance}
+/* Room for the longest message, so the steps below never jump. */
+.fp-sky .setup-sub{margin:14px 0 0;max-width:470px;min-height:78px;font-size:var(--t-sub);line-height:26px;color:var(--ink-dim)}
+.fp-sky .setup .setup-later b{color:var(--ink-dim)}
+.fp-sky .setup-state{font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .setup-state b{font-weight:600;color:var(--ink)}
+.fp-sky .setup-actions{display:flex;gap:10px;margin-top:28px}
+@media (max-height:680px){.fp-sky main.setup h1{font-size:42px}.fp-sky .setup .clean-lines li{min-height:52px}.fp-sky .setup-actions{margin-top:20px}}
+@media (prefers-reduced-motion:reduce){.fp-sky main.setup{animation:none}}

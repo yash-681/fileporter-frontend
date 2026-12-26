@@ -23,6 +23,7 @@ import { FileListView } from "../components/FileListView";
 import { SuggestionsLauncher, SuggestionsPopup, SuggestionsSummary } from "../components/Suggestions";
 import { CATEGORY_LABELS, inferFileKind } from "../lib/categoryFiles";
 import { fmt } from "../lib/format";
+import { lastParts, pickerButton } from "../lib/osWords";
 import { errorDetail } from "../lib/duplicates";
 import { backendSuggestion, dismissalKey, plannedSuggestion, type AssistantSuggestion } from "../lib/suggestions";
 import { useApp } from "../state/AppContext";
@@ -377,7 +378,7 @@ export function LiveCategories() {
     if (!name) { await organiseFlow.applyPlan(plan.planId, policy === "replace"); return; }
     setCreating(true);
     try {
-      const { folder } = await api.foldersGrant({ title: `Click “New Folder”, name it “${name}”, then click Open` });
+      const { folder } = await api.foldersGrant({ title: `Click “New Folder”, name it “${name}”, then click ${pickerButton()}` });
       if (!folder) return;
       if (folder.displayName !== name) toast(`Using “${folder.displayName}”, the folder you picked`);
       setFolders((items) => [...items.filter((item) => item.id !== folder.id), folder]);
@@ -394,8 +395,7 @@ export function LiveCategories() {
   };
   const displayPath = (path: string) => {
     if (state.pathMode === "full") return path;
-    const parts = path.split(/[\\/]/).filter(Boolean).slice(-2);
-    return state.pathMode === "friendly" ? parts.join(" › ") : `…/${parts.join("/")}`;
+    return lastParts(path, state.pathMode);
   };
 
   if (loading) return <p>Loading categories…</p>;

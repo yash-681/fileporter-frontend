@@ -175,15 +175,16 @@ await check("A-10", "A failed removal is reported, nothing claims success", () =
   expect(!(await dlg.getByRole("button", { name: "Undo" }).count()), "Undo offered for nothing");
 }));
 
-await check("A-11", "Windows: items in the Recycle Bin can't be undone, and the dialog says where they are", () => use(options({}, "windows"), async (page) => {
+await check("A-11", "Windows: the app's own uninstaller runs, and there is no Undo", () => use(options({ apps: APPS.map((a) => ({ ...a, uninstaller: true })) }, "windows"), async (page) => {
   await select(page, "Xcode");
   await page.getByRole("button", { name: /^Remove 1 App…$/ }).click();
   const dlg = dialog(page);
-  await dlg.getByRole("button", { name: /Move 1 to Recycle Bin/ }).click();
+  await dlg.getByRole("button", { name: /Remove 1 App,/ }).click();
   await dlg.getByRole("heading", { name: "Removed 1 app" }).waitFor({ timeout: 5000 });
   const text = await dlg.innerText();
   expect(/Recycle Bin/.test(text), `no Recycle Bin wording: ${text}`);
-  expect(!(await dlg.getByRole("button", { name: "Undo" }).count()), "Undo offered for the Recycle Bin");
+  expect(/install it again/.test(text), `doesn't say how to get the app back: ${text}`);
+  expect(!(await dlg.getByRole("button", { name: /Undo|Put Files Back/ }).count()), "Undo after an uninstall");
 }));
 
 await check("A-12", "Review folder choice sends handling reviewFolder", () => use(options({ trashed: false }), async (page) => {

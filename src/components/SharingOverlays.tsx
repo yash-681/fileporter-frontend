@@ -67,7 +67,7 @@ function ConflictDialog({ conflict }: { conflict: TransferConflict }) {
         <div className="mb">
           <p><b>{conflict.name}</b></p>
           <p>Incoming: {fmt(conflict.incomingSizeBytes)} · Existing: {fmt(conflict.existingSizeBytes)}</p>
-          <label className="fld">Choose an action
+          <label className="conflict-pick">Choose an action
             <select value={choice} onChange={(e) => { setChoice(e.target.value as typeof choice); setConfirmed(false); }}>
               <option value="keepBoth">Keep both</option><option value="replace">Replace existing file</option><option value="skip">Skip incoming file</option>
             </select>

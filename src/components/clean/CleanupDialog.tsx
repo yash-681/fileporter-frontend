@@ -9,6 +9,7 @@ import { isDesktop, toAppError } from "../../backend/call";
 import { hasCommand } from "../../backend/features";
 import { FILE_ICONS } from "../FileVisuals";
 import { cx } from "../../lib/cx";
+import { SYSTEM_ASKS } from "../../lib/osWords";
 import { inferFileKind } from "../../lib/categoryFiles";
 import { useApp } from "../../state/AppContext";
 import { useActions } from "../../state/useActions";
@@ -32,7 +33,7 @@ export function CleanupDialog({ items, trashLabel, backLabel, onClose, onSample 
   const actions = useActions();
   const desktop = isDesktop();
   const ping = state.backend?.ping;
-  const mac = ping?.os === "macos";
+  const trashUndo = !state.backend || state.backend.capabilities.trashUndo;
   const [method, setMethod] = useState<CleanupAction>("trash");
   const [archiveName, setArchiveName] = useState("");
   const [plans, setPlans] = useState<FilePlan[] | null>(null);
@@ -128,7 +129,7 @@ export function CleanupDialog({ items, trashLabel, backLabel, onClose, onSample 
 
   const retry = () => setAttempt((value) => value + 1);
   const start = () => {
-    if (desktop) { void runClean({ items, files, junk: junkPrep, method, confirmReplace, mac, canStopJunk: hasCommand(ping, "junk_cancel") }); onClose(); return; }
+    if (desktop) { void runClean({ items, files, junk: junkPrep, method, confirmReplace, mac: trashUndo, canStopJunk: hasCommand(ping, "junk_cancel") }); onClose(); return; }
     const keys = new Set(items.map((item) => item.key));
     onClose();
     actions.applyOp({
@@ -139,7 +140,7 @@ export function CleanupDialog({ items, trashLabel, backLabel, onClose, onSample 
   };
 
   const options: [CleanupAction, string, string][] = [
-    ["trash", `Move to the ${trashLabel}`, "Easy to undo"],
+    ["trash", `Move to the ${trashLabel}`, trashUndo ? "Easy to undo" : "You can put things back from there"],
     ["moveToFolder", "Move to a review folder", "Look through it later"],
     ["archive", "Zip into an archive", "Keeps a smaller copy"],
   ];
@@ -147,8 +148,8 @@ export function CleanupDialog({ items, trashLabel, backLabel, onClose, onSample 
   const total = size(bytes);
   const goneToo = system.length && !onlySystem ? "System-wide junk is deleted for good" : "";
   const lead = sure
-    ? onlySystem ? `${total} of system-wide junk will be deleted for good. Your computer asks for your password first`
-      : `${plural(movable, "item")}, ${size(bytes - bytesOf(system))}, will ${method === "trash" ? `move to ${trashLabel}. ${mac ? "You can undo this from History" : `You can put them back from ${trashLabel}`}`
+    ? onlySystem ? `${total} of system-wide junk will be deleted for good. ${SYSTEM_ASKS.first}`
+      : `${plural(movable, "item")}, ${size(bytes - bytesOf(system))}, will ${method === "trash" ? `move to ${trashLabel}. ${trashUndo ? "You can undo this from History" : `You can put them back from ${trashLabel}`}`
         : method === "moveToFolder" ? "move to a review folder. No space is freed until you delete that folder" : `be cleaned up. Files are zipped first, then the originals move to ${trashLabel}`}`
     : onlySystem ? `${total} will be freed. This can’t be undone`
     : method === "moveToFolder" ? `${total} will be set aside. ${goneToo || "Nothing is deleted"}`
@@ -208,7 +209,7 @@ export function CleanupDialog({ items, trashLabel, backLabel, onClose, onSample 
           {needsReplace && <label className="review-confirm"><input type="checkbox" checked={confirmReplace} onChange={(event) => setConfirmReplace(event.target.checked)} /> Replace the existing items with the same name</label>}
         </>}
         {sure && tools.length > 0 && <div className="review-note warn"><span>{tools.join(", ")} will run to clean up. That can’t be undone.</span></div>}
-        {sure && system.length > 0 && !onlySystem && <div className="review-note warn"><span>System-wide junk is deleted for good and asks for your password.</span></div>}
+        {sure && system.length > 0 && !onlySystem && <div className="review-note warn"><span>System-wide junk is deleted for good and {SYSTEM_ASKS.also}.</span></div>}
       </div>
     </div>
     <div className="review-dialog-foot">
@@ -262,7 +263,7 @@ function JunkNotes({ items, prep, error, trashLabel, onRecheck, onProtected }: {
       </div>}
     </div>}
     {left > 0 && <div className="review-note"><span>{plural(left, "entry", "entries")} will be left alone because {left === 1 ? "it is" : "they are"} recent, <button type="button" className="linkish" onClick={onProtected}>protected</button> or changed.</span></div>}
-    {system.length > 0 && <div className="review-note warn"><AlertTriangle size={15} aria-hidden="true" /><span><b>System-wide junk needs your computer password.</b>
-      You’ll be asked once. {plural(system.length, "location")} will be cleaned for good: this can’t be undone.</span></div>}
+    {system.length > 0 && <div className="review-note warn"><AlertTriangle size={15} aria-hidden="true" /><span><b>{SYSTEM_ASKS.title}</b>
+      {SYSTEM_ASKS.once} {plural(system.length, "location")} will be cleaned for good: this can’t be undone.</span></div>}
   </>;
 }

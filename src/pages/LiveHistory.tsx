@@ -15,6 +15,7 @@ import { Notice, type NoticeState } from "../components/history/Notice";
 import type { UndoRequest } from "../components/history/UndoConfirm";
 import { errorText } from "../components/history/usePages";
 import { fmt } from "../lib/format";
+import { lastParts, onWindows } from "../lib/osWords";
 import { useApp } from "../state/AppContext";
 import { useSharing } from "../state/SharingContext";
 import { JunkHistoryList } from "../components/junk/JunkOptimize";
@@ -55,14 +56,13 @@ async function advance(current: FeedSource[], specs: SourceSpec[], query: string
   return next;
 }
 
-const binName = () => /Windows/i.test(navigator.userAgent) ? "Recycle Bin" : "Trash";
+const binName = () => onWindows() ? "Recycle Bin" : "Trash";
 
 function useDisplayPath() {
   const { state } = useApp();
   return useCallback((path: string) => {
     if (state.pathMode === "full") return path;
-    const parts = path.split(/[\\/]/).filter(Boolean).slice(-2);
-    return state.pathMode === "friendly" ? parts.join(" › ") : `…/${parts.join("/")}`;
+    return lastParts(path, state.pathMode);
   }, [state.pathMode]);
 }
 

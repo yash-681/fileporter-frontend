@@ -106,6 +106,7 @@
 
 /* ---- notes ---- */
 .fp-sky .scn-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:0;margin:12px 0 0;border:0;border-radius:0;background:none;color:var(--ink-dim);font-size:var(--t-small);animation:none}
+.fp-sky .scn-note:is(.err,.warn){background:none;border:0}
 .fp-sky .scn-note.warn{color:var(--partial)}
 .fp-sky :is(.scn-note.err,.org-fact.err){color:var(--failed-text)}
 .fp-sky .scn-note svg{flex:none}

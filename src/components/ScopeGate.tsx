@@ -31,6 +31,8 @@ function ScopeChooser({ scope, folders }: { scope: ScopeApi; folders: GrantedFol
     setBusy(false);
     if (result.error) setError(result.error);
   };
+  // A failed check must not look like one that is still going on.
+  const access = useGrantedFolders(), failed = folders === null && !!access.error;
   if (picking) return <section className="org-gate" aria-labelledby="scope-choose-title">
     <button type="button" className="org-back" onClick={() => setPicking(false)}><ChevronLeft size={18} aria-hidden="true" /><span>Back</span></button>
     <h1 id="scope-choose-title" className="org-title" data-size="medium">Choose a folder</h1>
@@ -51,9 +53,9 @@ function ScopeChooser({ scope, folders }: { scope: ScopeApi; folders: GrantedFol
     <h1 id="scope-choose-title" className="org-title" data-size="small">What do you want to organize?</h1>
     <p className="org-sub">Nothing changes until you approve it</p>
     <ul className="org-rows">
-      <li><button type="button" className="org-row scope-card" onClick={() => scope.chooseAll(folders ?? [])} disabled={folders === null || !available.length}>
+      <li><button type="button" className="org-row scope-card" onClick={() => { if (failed) void access.reload(); else scope.chooseAll(folders ?? []); }} disabled={!failed && (folders === null || !available.length)}>
         <span className="org-row-text"><b>Entire computer</b>
-          <span>{folders === null ? "Checking access…" : available.length ? `All ${available.length} ${available.length === 1 ? "folder" : "folders"} you have allowed` : "Allow a folder first"}</span></span>
+          <span>{failed ? "Couldn’t check which folders are allowed. Click to try again" : folders === null ? "Checking access…" : available.length ? `All ${available.length} ${available.length === 1 ? "folder" : "folders"} you have allowed` : "Allow a folder first"}</span></span>
         <ChevronRight size={20} aria-hidden="true" className="org-arrow" />
       </button></li>
       <li><button type="button" className="org-row scope-card" onClick={() => setPicking(true)}>
@@ -150,7 +152,7 @@ function FirstScan({ name, canStop, onStop }: { name: string; canStop: boolean; 
 export function ScopeGate({ workspace, children }: { workspace: ScopeWorkspace; children: ReactNode }) {
   const { state, consumeShortcut } = useApp();
   const scope = useScope(workspace);
-  const { folders } = useGrantedFolders();
+  const { folders, error: accessError, reload } = useGrantedFolders();
   const known = useKnownScans();
   const [error, setError] = useState<AppError | null>(null);
   const live = state.liveScan;
@@ -172,6 +174,7 @@ export function ScopeGate({ workspace, children }: { workspace: ScopeWorkspace; 
   }, [state.shortcutRequest, state.page, ready, consumeShortcut, pickFolder]);
 
   if (!current) return <>{error && <ErrorLine error={error} onDismiss={() => setError(null)} />}<ScopeChooser scope={scope} folders={folders} /></>;
+  if (folders === null && accessError) return <p className="org-sub" role="alert">Couldn’t check which folders are allowed. {accessError.message} <button type="button" className="org-link" onClick={() => { void reload(); }}>Try Again</button></p>;
   if (folders === null) return <p className="org-sub" role="status">Checking access…</p>;
 
   const folder = current.folderId ? folders.find((item) => item.id === current.folderId) : undefined;

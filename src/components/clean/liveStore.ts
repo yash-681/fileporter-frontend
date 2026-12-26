@@ -328,7 +328,7 @@ export async function loadJunk(ping: PingResponse | null | undefined, trashLabel
   const stopped = (reason: unknown) => toAppError(reason).code === "E_CANCELLED";
   if (rules.status === "fulfilled") {
     next.push(...ruleItems(rules.value, trash));
-    if (rules.value.supported && !rules.value.complete) notes.push("Some app caches couldn’t be fully measured, so sizes may be larger. On a Mac, allow Full Disk Access to see everything");
+    if (rules.value.supported && !rules.value.complete) notes.push(`Some app caches couldn’t be fully measured, so sizes may be larger${ping?.os === "macos" ? ". Allow Full Disk Access to see everything" : ""}`);
   } else {
     next.push(...before("rule"));
     if (!stopped(rules.reason)) notes.push(`Couldn’t measure app caches: ${toAppError(rules.reason).message}`);
@@ -352,7 +352,7 @@ export async function loadJunk(ping: PingResponse | null | undefined, trashLabel
 }
 
 export function ensureJunk(ping: PingResponse | null | undefined, trashLabel: string) {
-  if (!junkLoaded && ping) void loadJunk(ping, trashLabel);
+  return junkLoaded || !ping ? Promise.resolve() : loadJunk(ping, trashLabel);
 }
 
 /** After a junk clean-up: drop what was cleaned right away, then measure again (the backend marks its index stale). */

@@ -4,7 +4,7 @@
   if (window.__FP_STEPS__) return;
   window.__FP_STEPS__ = true;
   // Start like a new user: nothing remembered from an earlier run.
-  if (!sessionStorage.getItem("fp-e2e")) { localStorage.clear(); sessionStorage.setItem("fp-e2e", "1"); location.reload(); return; }
+  if (!sessionStorage.getItem("fp-e2e")) { localStorage.clear(); if (window.__FP_E2E__?.role !== "setup") localStorage.setItem("fileporter.setup.v1", "done"); sessionStorage.setItem("fp-e2e", "1"); location.reload(); return; }
   const CFG = window.__FP_E2E__ || {};
   const emit = (event, payload) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event, payload });
   const log = (text) => emit("e2e://log", text).catch(() => {});
@@ -205,7 +205,7 @@
       return saved;
     });
     await step("Choose a folder and scan it", async () => {
-      await click("Choose What to Scan");
+      await click("Choose Folders…");
       await title("What to scan");
       await click("Add a Folder…");
       await tick("Scan Downloads");
@@ -445,6 +445,34 @@
     await emit("e2e://report", { steps, errors, covered, calls, waits, agent: navigator.userAgent });
   }
 
+  // ---- A new installation: setup, with sharing held up and Full Disk Access turned on halfway, then the scan of everything ----
+  async function runSetup() {
+    const row = (name) => all(".setup li").find((li) => norm(li.textContent).includes(name));
+    const waits = (name) => until(() => /Waiting for you/.test(row(name)?.textContent ?? ""), `“${name}” to wait for me`, 12000);
+    await step("Setup is on screen while sharing is held up", async () => {
+      await title("Setting things up for you", 10000);
+      await waits("Getting file sharing ready");
+      expect(/keychain/i.test(bodyText()), "it doesn't say why");
+      return `${Math.round(performance.now())} ms after the page opened`;
+    });
+    await emit("e2e://shot", "setup-keychain");
+    await step("It asks for Full Disk Access", async () => { await waits("Getting access to your files"); await until(() => find("Open System Settings"), "the button"); });
+    await emit("e2e://shot", "setup-access");
+    await sleep(800);
+    await log("DISK access-granted");
+    await step("It goes on by itself and scans the whole home folder", async () => {
+      await title(/^Scanning$|GB$|MB$|KB$/, 15000);
+      await until(() => find("Review results"), "the results", 90000);
+      await sleep(1200);
+      const known = Object.values(JSON.parse(localStorage.getItem("fileporter.knownScans.v1") ?? "{}"));
+      expect(known.length === 1 && known[0].filesScanned >= CFG.files, `scanned ${JSON.stringify(known.map((k) => [k.folderName, k.filesScanned]))}, the home has ${CFG.files} visible files`);
+      return `${known[0].filesScanned} files, ${norm(document.querySelector(".clean-landing").textContent).slice(0, 160)}`;
+    });
+    await emit("e2e://shot", "setup-results");
+    await sleep(1500);
+    await emit("e2e://report", { steps, errors, covered, calls, waits: [], agent: navigator.userAgent });
+  }
+
   // ---- The other computer: approves the pairing and accepts the files ----
   async function runPeer() {
     await until(() => all("h1").length, "the app", 40000);
@@ -461,7 +489,7 @@
     }
   }
 
-  (CFG.role === "peer" ? runPeer() : runMain()).catch(async (e) => {
+  (CFG.role === "peer" ? runPeer() : CFG.role === "setup" ? runSetup() : runMain()).catch(async (e) => {
     await log(`✘ stopped: ${e.message}`);
     if (CFG.role !== "peer") await emit("e2e://report", { steps: [...steps, { name: "The run itself", status: "fail", detail: e.message, extra: [], ms: 0 }], errors, covered });
   });

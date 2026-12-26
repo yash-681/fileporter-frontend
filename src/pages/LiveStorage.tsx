@@ -79,7 +79,7 @@ export function LiveStorage() {
     <OrganizeHead sub={main && room !== null && main.totalBytes !== null ? `${main.displayName} has ${fmt(room)} available of ${fmt(main.totalBytes)}` : "Disk use and files by type"} />
     {error && <div className="scn-note err" role="alert"><span>Couldn’t load storage. {error.message}</span></div>}
     <PlanStatus flow={flow} />
-    <VolumeList {...volumes} />
+    <VolumeList {...volumes} mac={ping?.os === "macos"} />
     <section aria-label="Files by type">
       <h2 className="org-section">Files by type{types.length > 0 && <span>{fmt(types.reduce((sum, row) => sum + row.totalBytes, 0))}, {many(types.reduce((sum, row) => sum + row.fileCount, 0), "file")}</span>}</h2>
       {types.length ? <><Bar label="Files by type" parts={types.map((row) => ({ key: row.kind, value: row.totalBytes, color: KIND_SQUARES[row.kind] }))} />

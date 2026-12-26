@@ -59,7 +59,7 @@ export function LiveAsk({ apps, chk, plat, onBack, onStarted }: {
       chk, handling,
       stop: hasCommand(ping, "junk_cancel") ? () => { api.junkCancel().catch(() => {}); } : undefined,
       undo: (result, checked) => undoLive(result, apps, icons, checked),
-    }, (report) => removeLive({ apps, chk, plan, trashUndoable: ping?.os === "macos", history: hasCommand(ping, "junk_history"), icons }, report));
+    }, (report) => removeLive({ apps, chk, plan, trashUndoable: !!backend?.capabilities.trashUndo, history: hasCommand(ping, "junk_history"), icons }, report));
     onStarted();
   };
 

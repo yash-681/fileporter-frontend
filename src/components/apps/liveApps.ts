@@ -30,7 +30,7 @@ export function toSampleApp(app: InstalledApp): SampleApp {
   return {
     id: app.id, name: app.name, version: app.version, size: app.bytes,
     usedDaysAgo: app.usedDaysAgo, installedDaysAgo: app.installedDaysAgo,
-    color: colorFor(app.name), running: app.running, needsAdmin: app.needsAdmin,
+    color: colorFor(app.name), running: app.running, needsAdmin: app.needsAdmin, uninstaller: app.uninstaller,
     files: app.files.map((f) => ({ key: `${app.id}\u0000${f.key}`, kind: f.kind, path: f.path, size: f.bytes, ready: f.ready })),
   };
 }
@@ -113,9 +113,10 @@ const skipNotes = (result: JunkApplyResult) => {
   return rest.length ? [`Skipped: ${rest.map((r) => `${r.reason} (${r.count})`).join(", ")}.`] : [];
 };
 
-/** Whether Undo can bring these back: set-aside and review-folder items always, Trash only where the Trash location is known (macOS). */
+/** Whether to offer Undo: set-aside and review-folder items always, Trash only where its place there is known.
+ *  Never once an app's own uninstaller ran (Windows): its files without the app would be no real undo. */
 const canUndoApply = (result: JunkApplyResult, trashUndoable: boolean) =>
-  result.moved > result.toolsRun && (result.quarantinedBytes > 0 || result.reviewedBytes > 0 || (trashUndoable && result.trashedBytes > 0));
+  !result.uninstalled && result.moved > result.toolsRun && (result.quarantinedBytes > 0 || result.reviewedBytes > 0 || (trashUndoable && result.trashedBytes > 0));
 
 function rememberApply(result: JunkApplyResult, plan: JunkPlan) {
   addRecent({ opId: result.opId, at: new Date().toISOString(), moved: result.moved, quarantinedBytes: result.quarantinedBytes, trashedBytes: result.trashedBytes, reviewedBytes: result.reviewedBytes, days: plan.quarantineDays });
@@ -134,7 +135,7 @@ interface LiveRemoval {
   apps: SampleApp[];
   chk: Record<string, boolean>;
   plan: JunkPlan;
-  /** macOS knows where things went in the Trash; Windows doesn't. */
+  /** The system says where things went in the Trash. */
   trashUndoable: boolean;
   /** The backend has junk_history. */
   history: boolean;
@@ -197,7 +198,8 @@ export async function removeLive({ apps, chk, plan, trashUndoable, history, icon
     history && !(result && whole(result)) ? api.junkHistory().then((h) => result ? h.operations.find((o) => o.opId === result.opId) : runIn(h.operations, apps, since), () => undefined) : undefined,
   ]);
 
-  const freed = result ? result.trashedBytes + result.reviewedBytes + result.quarantinedBytes : op ? op.trashedBytes + op.reviewedBytes : 0;
+  const uninstalled = result?.uninstalledBytes ?? op?.uninstalledBytes ?? 0;
+  const freed = uninstalled + (result ? result.trashedBytes + result.reviewedBytes + result.quarantinedBytes : op ? op.trashedBytes + op.reviewedBytes : 0);
   const movedAll = result ? result.moved : op?.items ?? null;
   const untouched = !!error && NOTHING_TOUCHED.includes(error.code);
   const outcomes = apps.map((app): AppOutcome => {
@@ -242,7 +244,7 @@ export async function removeLive({ apps, chk, plan, trashUndoable, history, icon
   if (result && result.failed > (result.appProblems?.length ?? 0)) notes.push(`${plural(result.failed, "item")} couldn’t be moved. ${result.failed === 1 ? "It is" : "They are"} still where ${result.failed === 1 ? "it was" : "they were"}.`);
   if (result?.cancelled) notes.push("Removal was stopped before it finished.");
   return {
-    apps: outcomes, freed, moved: movedAll ?? undefined, notes, undoable, opId: result?.opId ?? op?.opId ?? null,
+    apps: outcomes, freed, uninstalled, moved: movedAll ?? undefined, notes, undoable, opId: result?.opId ?? op?.opId ?? null,
     keptData: sum(apps.flatMap((a) => a.files.filter((f) => !f.ready && !chk[f.key]))) > 0,
     error: error ? error.message || "Removal didn’t finish." : undefined, untouched,
   };
@@ -252,9 +254,13 @@ export async function removeLive({ apps, chk, plan, trashUndoable, history, icon
 export async function undoLive({ opId, apps }: RemoveResult, chosen: SampleApp[], icons: boolean, checked: (back: string[] | null) => void): Promise<UndoOutcome> {
   if (!opId) throw new Error("There is nothing to put back.");
   const r = await undoRun(opId);
-  const left = r.notUndoable + r.failed;
-  if (!left && r.restored > 0) adjustList((now) => [...now.filter((a) => !chosen.some((c) => c.id === a.id)), ...chosen]);
-  void stillInstalled(chosen, icons).then((there) => checked([...there.values()].includes(null) ? null : apps.filter((o) => there.get(o.id)).map((o) => o.id)));
+  // An app its own uninstaller removed was never going to come back, so it doesn't count as left behind.
+  const left = r.notUndoable - (r.uninstalled ?? 0) + r.failed;
+  const back = chosen.filter((a) => !a.uninstaller);
+  if (!left && r.restored > 0 && back.length) adjustList((now) => [...now.filter((a) => !back.some((c) => c.id === a.id)), ...back]);
+  // Nothing to ask about an uninstalled app: only the ones that were moved can be back.
+  if (back.length) void stillInstalled(back, icons).then((there) => checked([...there.values()].includes(null) ? null : apps.filter((o) => there.get(o.id)).map((o) => o.id)));
+  else checked([]);
   loadApps({ icons }).catch(() => {});
   return { restored: r.restored, left, retry: r.failed, back: null };
 }

@@ -8,7 +8,7 @@ test("volume list shows all mounts and distinguishes unavailable values", async 
   const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
   try {
     const { VolumeList } = await server.ssrLoadModule("/src/components/VolumeStorage.tsx");
-    const render = (props) => renderToStaticMarkup(React.createElement(VolumeList, props));
+    const render = (props) => renderToStaticMarkup(React.createElement(VolumeList, { mac: true, ...props }));
     const volumes = [
       { mountPath: "/", displayName: "Startup", isStartup: true, totalBytes: 1000, freeBytes: 300, availableBytes: 0, importantUsageAvailableBytes: 500, purgeableBytes: null, snapshotCount: 3, purgeableSnapshotCount: 0 },
       { mountPath: "/Volumes/Backup", displayName: "Backup", isStartup: false, totalBytes: null, freeBytes: null, availableBytes: null, purgeableBytes: null, snapshotCount: null, purgeableSnapshotCount: null },
@@ -23,6 +23,9 @@ test("volume list shows all mounts and distinguishes unavailable values", async 
     assert.match(html, /0 purgeable/);
     assert.match(html, /Purgeable<\/b><\/span><span class="plan-count">Unavailable/);
     assert.match(html, /500 B for important use/);
+    // Windows never reports purgeable space or snapshots: no rows for them, instead of "Unavailable".
+    const drive = { ...volumes[1], mountPath: "D:\\", displayName: "Data", totalBytes: 1000, availableBytes: 400 };
+    assert.doesNotMatch(render({ mac: false, supported: true, error: false, summary: { supported: true, volumes: [drive] } }), /Purgeable|Snapshots|macOS|Unavailable/);
     assert.match(render({ supported: true, error: false, summary: { supported: false, volumes: [] } }), /not supported/);
     assert.match(render({ supported: false, error: false, summary: null }), /newer backend/);
     assert.match(render({ supported: true, error: true, summary: null }), /Couldn’t load/);

@@ -105,10 +105,21 @@ import type { ProtectedPicked } from "@bindings/ProtectedPicked";
 import type { CategorizeCount } from "@bindings/CategorizeCount";
 import type { ScanSuggestionTotals } from "@bindings/ScanSuggestionTotals";
 import type { SuggestionsTotalsRequest } from "@bindings/SuggestionsTotalsRequest";
+import type { ComputerAccessGrantRequest } from "@bindings/ComputerAccessGrantRequest";
+import type { ComputerAccessGrantResponse } from "@bindings/ComputerAccessGrantResponse";
+import type { ComputerAccessStatus } from "@bindings/ComputerAccessStatus";
+import type { OpenPrivacySettingsRequest } from "@bindings/OpenPrivacySettingsRequest";
+import type { StartupStatus } from "@bindings/StartupStatus";
 import { call } from "./call";
 
 export const api = {
   appPing: () => call<PingResponse>("app_ping"),
+  /** Safe to poll: never makes macOS show a question. */
+  startupStatus: () => call<StartupStatus>("startup_status"),
+  /** Looks into Desktop, Documents, Downloads…, so macOS asks about each one it hasn't asked about yet. */
+  computerAccessStatus: () => call<ComputerAccessStatus>("computer_access_status"),
+  computerAccessGrant: (req: ComputerAccessGrantRequest) => call<ComputerAccessGrantResponse>("computer_access_grant", req),
+  openPrivacySettings: (req: OpenPrivacySettingsRequest) => call<null>("open_privacy_settings", req),
   platformCapabilities: () => call<Capabilities>("platform_capabilities"),
   storageVolumes: () => call<VolumeStorageSummary>("storage_volumes"),
   spaceInsights: () => call<SpaceInsightsSummary>("space_insights"),

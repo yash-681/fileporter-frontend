@@ -21,6 +21,8 @@ export interface AppOutcome {
 export interface RemoveResult {
   apps: AppOutcome[];
   freed: number;
+  /** The part of `freed` that the apps' own uninstallers removed (Windows). Undo can't bring that back. */
+  uninstalled?: number;
   /** Items moved in all; absent when unknown. */
   moved?: number;
   /** Plain sentences about what was skipped or couldn't be done. */

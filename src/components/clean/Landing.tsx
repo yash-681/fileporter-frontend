@@ -127,7 +127,10 @@ export function CleanLanding() {
     text = <>
       {h1("Find space you can free up")}
       <p className="clean-sub clean-narrow">FilePorter looks for duplicates, junk and large files. Nothing is removed until you say so</p>
-      <div className="clean-actions"><button type="button" className="btn pri clean-xl" onClick={() => setChoosing(true)}>Choose What to Scan</button></div>
+      <div className="clean-actions">{view.scanAll
+        ? <button type="button" className="btn pri clean-xl" onClick={view.scanAll}>{ping?.os === "macos" ? "Scan This Mac" : "Scan This Computer"}</button>
+        : <button type="button" className="btn pri clean-xl" onClick={() => setChoosing(true)}>Choose What to Scan</button>}</div>
+      {view.scanAll && <p className="clean-break">Only want part of it? {chooseLink}</p>}
       {view.footer.disk && <p className="clean-break">{view.footer.disk}</p>}
     </>;
   } else if (!found) {

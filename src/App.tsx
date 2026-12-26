@@ -16,6 +16,8 @@ import { SharingOverlays } from "./components/SharingOverlays";
 import { FutureChip } from "./components/ui";
 import { WindowChrome } from "./components/WindowChrome";
 import { BrainHost } from "./brain/BrainHost";
+import { SetupScreen } from "./components/setup/SetupScreen";
+import { useSetup } from "./components/setup/setup";
 import "./styles/tokens.css";
 import "./styles/design.css";
 import "./styles/design-clean.css";
@@ -41,6 +43,7 @@ import { AppProvider, useApp } from "./state/AppContext";
 import { SharingProvider } from "./state/SharingContext";
 import { leaveSettings, setSettingsReturn, setSettingsReturnFilter } from "./components/settings/nav";
 import type { PageKey } from "./types";
+import "./styles/design-windows.css";
 
 function PageContent({ shown }: { shown: PageKey }) {
   const { state, go } = useApp();
@@ -147,6 +150,7 @@ function ActivePageContent({ page: pageKey }: { page: PageKey }) {
 function Shell() {
   const { state, update, modal, closeModal, live, requestShortcut, go } = useApp();
   const contentRef = useRef<HTMLDivElement>(null);
+  const settingUp = useSetup().active;
   // Settings is a window over the screen it was opened from, which stays visible behind it.
   const lastPage = useRef<PageKey>("overview");
   if (state.page !== "settings") lastPage.current = state.page;
@@ -197,6 +201,7 @@ function Shell() {
   }, [state.navTick]);
 
   useEffect(() => {
+    if (settingUp) return; // no pages to go to yet
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && modal) closeModal();
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return;
@@ -235,14 +240,19 @@ function Shell() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [modal, closeModal, requestShortcut, go, state.page]);
+  }, [modal, closeModal, requestShortcut, go, state.page, settingUp]);
 
   const production = isProductionApp();
   // The Mode/Platform switches are prototype tools: the desktop app always runs in normal mode.
   const mode = production || isDesktop() ? "normal" : state.mode;
+  if (settingUp) return <div className={`app-shell fp-sky plat-${state.plat}`}>
+    <BrainHost key="brain" show="org" />
+    <div className="fp-veil" aria-hidden="true" />
+    <div className="stage"><div className="window"><SetupScreen /><Toasts /></div></div>
+  </div>;
   return (
     <div className={`app-shell fp-sky ${mode}-mode plat-${state.plat}`}>
-      <BrainHost />
+      <BrainHost key="brain" />
       <div className="fp-veil" aria-hidden="true" />
       {!production && !isDesktop() && <TopBar />}
       <div className="stage">

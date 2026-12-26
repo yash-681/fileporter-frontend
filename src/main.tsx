@@ -2,10 +2,12 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { startEventRouter } from "./backend/events";
+import { installWindowsShell } from "./lib/windowsShell";
 import { installZoom } from "./lib/zoom";
 import "./index.css";
 
 installZoom();
+installWindowsShell();
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 startEventRouter().then(

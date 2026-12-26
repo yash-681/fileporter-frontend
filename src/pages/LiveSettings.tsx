@@ -26,6 +26,7 @@ import { saveTheme } from "../data/themes";
 import { CATEGORY_LABELS } from "../lib/categoryFiles";
 import { errorDetail } from "../lib/duplicates";
 import { modKey } from "../lib/format";
+import { pickerButton } from "../lib/osWords";
 import { changedBackendSettings } from "../lib/settingsPrefs";
 import { kbpsToMegabytesPerSecond, megabytesPerSecondToKbps } from "../lib/transfers";
 import { useApp } from "../state/AppContext";
@@ -297,7 +298,7 @@ export function LiveSettings() {
               <SettingRow key={location.key} title={location.label} hintClassName="split"
                 hint={<><span className="st-state">Not allowed</span><span className="st-path" title={location.path ?? undefined}>{location.path}</span></>}>
                 <button type="button" className="btn st-btn" disabled={busy} aria-label={`Allow access to ${location.label}`}
-                  onClick={() => { void grant(`Choose your ${location.label} folder, then click Open`); }}>Allow Access…</button>
+                  onClick={() => { void grant(`Choose your ${location.label} folder, then click ${pickerButton()}`); }}>Allow Access…</button>
               </SettingRow>
             ))}
             <div className="st-actions">
@@ -309,7 +310,7 @@ export function LiveSettings() {
           <JunkReminderGroup />
           <SettingsGroup title="Computer permissions">
             <SettingRow title="Home folder"
-              hint={picking === "home" && homeName ? `In the window that opened, click “${homeName}” under Locations, then click Open.`
+              hint={picking === "home" && homeName ? mac ? `In the window that opened, click “${homeName}” under Locations, then click Open.` : `In the window that opened, go to ${home?.path}, then click ${pickerButton()}.`
                 : homeGranted ? "Allowed. FilePorter can reach Desktop, Documents, Downloads and your other folders"
                 : "Includes Desktop, Documents, Downloads, Pictures and your other folders in one step"}>
               {homeGranted ? null

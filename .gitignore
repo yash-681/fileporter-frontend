@@ -28,4 +28,5 @@ dist-ssr
 
 # E2E raw output
 reports/.e2e-raw
+reports/.e2e-windows
 reports/e2e-checks.json

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Clicks through the real desktop app: the real interface on the real backend, in a throwaway home folder.
 //
-//   node e2e/desktop/run.mjs --app <build> [--out <new folder>] [--no-peer] [--only name,name] [--port 47911]
+//   node e2e/desktop/run.mjs --app <build> [--out <new folder>] [--no-peer | --setup] [--only name,name] [--port 47911]
 //
 // <build> comes from the backend: cargo build -p fileporter --features e2e,custom-protocol (after `npm run build` here).
 // Home, app data, Trash and received files are all folders inside <out>, so no real file is ever touched. After every
@@ -18,7 +18,8 @@ const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };
 const app = path.resolve(opt("app", ""));
 const out = path.resolve(opt("out", path.join(fs.realpathSync(os.tmpdir()), `fileporter-desktop-${Date.now()}`)));
-const peerOn = !args.includes("--no-peer"), only = opt("only", "");
+const setup = args.includes("--setup"); // only the first start of a new installation
+const peerOn = !setup && !args.includes("--no-peer"), only = opt("only", "");
 const limit = Number(opt("timeout", "420")) * 1000;
 const port = Number(opt("port", "47911")); // uses this one and the next two; give each run its own to run several at once
 if (!opt("app") || !fs.existsSync(app)) { console.error("Usage: run.mjs --app <build with the e2e feature> [--out <new folder>]"); process.exit(2); }
@@ -152,6 +153,7 @@ const EXPECT = {
 const back = (s) => { const off = differ(start.home, s.home); return [!off.length, off.length ? off.slice(0, 6).join("; ") : "everything is back where it was"]; };
 
 function look(name) {
+  if (name === "access-granted") { fs.writeFileSync(at("full-disk"), "granted"); return; }
   const snap = { home: tree(home), trash: tree(trash) };
   snaps[name] = snap;
   if (name === "start") { Object.assign(start, snap); return; }
@@ -206,7 +208,8 @@ if (peerOn) {
 }
 const began = Date.now();
 const main = launch("main", { ...common("main"), FILEPORTER_PORT: String(port + 1), FILEPORTER_E2E_PICK: path.join(home, "Downloads"), FILEPORTER_E2E_REPORT: at("report.json"),
-  FILEPORTER_E2E_CONFIG: JSON.stringify({ role: "main", name: "Test Mac", only: only ? only.split(",") : null, peer: peerOn ? { name: "Test PC", port } : null, privateDir: path.join(home, "Documents/Private"), diskWait: 500 + big * 0.4 }) });
+  ...(setup ? { FILEPORTER_E2E_HOLD_SHARING: "5000", FILEPORTER_E2E_FULL_DISK: at("full-disk") } : {}),
+  FILEPORTER_E2E_CONFIG: JSON.stringify({ role: setup ? "setup" : "main", files: Object.keys(start.home).filter((rel) => !/^Library\/|\.app\/|(^|\/)\./.test(rel)).length, name: "Test Mac", only: only ? only.split(",") : null, peer: peerOn ? { name: "Test PC", port } : null, privateDir: path.join(home, "Documents/Private"), diskWait: 500 + big * 0.4 }) });
 const ended = await Promise.race([new Promise((done) => main.on("exit", (code) => done(`exit ${code}`))), new Promise((done) => setTimeout(() => done("timeout"), limit))]);
 if (ended === "timeout") main.kill();
 peer?.kill();

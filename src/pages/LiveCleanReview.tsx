@@ -95,7 +95,7 @@ export function LiveCleanReview() {
     </div>;
   } else if (view.phase === "error" && view.error) {
     body = <div className="review-note err review-error" role="alert"><XCircle size={18} aria-hidden="true" />
-      <span><b>{view.error.title}</b>{view.error.message}</span>
+      <span><b>{view.error.title}.</b> {view.error.message}</span>
       <button type="button" className="btn" onClick={view.error.retry}>{view.error.retryLabel}</button></div>;
   } else if (view.phase === "never") {
     body = <div className="review-empty"><b>Nothing scanned yet</b><span>Choose what to scan first. Nothing is removed until you say so.</span>

@@ -12,6 +12,7 @@ import { FileListView } from "../components/FileListView";
 import { KeepAwakeNote } from "../components/KeepAwakeNote";
 import { createThumbnailLoader, inferFileKind } from "../lib/categoryFiles";
 import { fmt } from "../lib/format";
+import { lastParts } from "../lib/osWords";
 import { ACTIVE_TRANSFER_STATES, resumeErrorMessage, resumeNeedsRetry, transferStateLabel } from "../lib/transfers";
 import { useApp } from "../state/AppContext";
 import { useSharing } from "../state/SharingContext";
@@ -41,8 +42,7 @@ function IncomingCard({ item, resumed, head }: { item: TransferIncoming; resumed
     catch (e) { setError(toAppError(e)); }
     finally { setBusy(false); }
   };
-  const parts = item.defaultDest.split(/[\\/]/).filter(Boolean).slice(-2);
-  const destination = state.pathMode === "full" ? item.defaultDest : state.pathMode === "short" ? `…/${parts.join("/")}` : parts.join(" › ");
+  const destination = state.pathMode === "full" ? item.defaultDest : lastParts(item.defaultDest, state.pathMode);
   const total = `${item.fileCount.toLocaleString()} ${item.fileCount === 1 ? "file" : "files"}, ${fmt(item.totalBytes)}`;
   return (
     <section className="xfer-section share-incoming" aria-label={`Incoming from ${item.device.name}`}>
@@ -53,7 +53,7 @@ function IncomingCard({ item, resumed, head }: { item: TransferIncoming; resumed
         </div>)}
         {!resumed && <div className="xfer-group" role="radiogroup" aria-label="Save to">
           <h2 className="xfer-group-title">Save to</h2>
-          <button type="button" role="radio" aria-checked={folderId === ""} className="xfer-line radio" onClick={() => setFolderId("")}><span className="xfer-radio" aria-hidden="true" /><span className="xfer-line-text"><b>{parts[parts.length - 1] ?? "Default folder"}</b><span>Default, {destination}</span></span></button>
+          <button type="button" role="radio" aria-checked={folderId === ""} className="xfer-line radio" onClick={() => setFolderId("")}><span className="xfer-radio" aria-hidden="true" /><span className="xfer-line-text"><b>{lastParts(item.defaultDest, "friendly").split(" › ").pop() || "Default folder"}</b><span>Default, {destination}</span></span></button>
           {folders.filter((folder) => folder.path !== item.defaultDest).map((folder) => <button key={folder.id} type="button" role="radio" aria-checked={folderId === folder.id} className="xfer-line radio" onClick={() => setFolderId(folder.id)}><span className="xfer-radio" aria-hidden="true" /><span className="xfer-line-text"><b>{folder.displayName}</b></span></button>)}
         </div>}
       </div>

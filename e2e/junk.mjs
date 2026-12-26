@@ -381,7 +381,7 @@ await check("K-04", "Settings: Add folder / Add file use the backend picker; a c
   return "picked folder, file, closed picker";
 }));
 
-await check("K-05", "Windows: personal files wait in the holding folder (7 days, Undo), never described as Trash", () => use("/?page=review", { overrides: withJunk({ platform_capabilities: winCaps(), junk_scan: WINDOWS_USER_DATA_SCAN, junk_preview: WINDOWS_USER_DATA_PREVIEW }) }, async (page) => {
+await check("K-05", "Windows: a clean-up made for the holding folder (7 days, Undo) is never described as Trash", () => use("/?page=review", { overrides: withJunk({ platform_capabilities: winCaps(), junk_scan: WINDOWS_USER_DATA_SCAN, junk_preview: WINDOWS_USER_DATA_PREVIEW }) }, async (page) => {
   await page.getByText("System junk", { exact: true }).first().waitFor();
   await only(page, "System junk");
   await page.getByRole("button", { name: /^Clean up/ }).first().click();

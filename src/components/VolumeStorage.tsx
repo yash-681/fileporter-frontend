@@ -30,7 +30,7 @@ export function Fact({ name, about, value, color }: { name: string; about?: stri
 const size = (bytes: number | null | undefined) => bytes == null ? "Unavailable" : fmt(bytes);
 
 /** One disk. A figure the system didn't give says "Unavailable"; it is never guessed or shown as 0. */
-function Volume({ volume }: { volume: VolumeStorage }) {
+function Volume({ volume, mac }: { volume: VolumeStorage; mac: boolean }) {
   const { totalBytes: total, purgeableBytes: purgeable, importantUsageAvailableBytes: important, snapshotCount, purgeableSnapshotCount } = volume;
   const free = volume.availableBytes ?? volume.freeBytes;
   const used = total != null && free != null ? Math.max(0, total - free - (purgeable ?? 0)) : null;
@@ -39,20 +39,21 @@ function Volume({ volume }: { volume: VolumeStorage }) {
     {used !== null && <Bar label={`${fmt(used)} used of ${size(total)}`} parts={[{ key: "used", value: used, color: "var(--group-large)" }, { key: "purgeable", value: purgeable ?? 0, color: "var(--group-unneeded)" }, { key: "free", value: free!, color: "var(--control)" }]} />}
     <ul className="org-rows">
       <Fact name="Used" value={size(used)} color="var(--group-large)" />
-      <Fact name="Purgeable" about={purgeable != null ? "macOS frees this when it needs to" : undefined} value={size(purgeable)} color="var(--group-unneeded)" />
+      {/* Purgeable space and snapshots are macOS ideas: other systems never report them, so there is no row to fill. */}
+      {(mac || purgeable != null) && <Fact name="Purgeable" about={purgeable != null ? "macOS frees this when it needs to" : undefined} value={size(purgeable)} color="var(--group-unneeded)" />}
       <Fact name="Free" about={important != null ? `${fmt(important)} for important use` : undefined} value={size(free)} color="rgba(255, 255, 255, .35)" />
-      <Fact name="Snapshots" about={purgeableSnapshotCount != null ? `${purgeableSnapshotCount.toLocaleString()} purgeable` : undefined}
-        value={snapshotCount == null ? "Unavailable" : `${snapshotCount.toLocaleString()} local`} />
+      {(mac || snapshotCount != null) && <Fact name="Snapshots" about={purgeableSnapshotCount != null ? `${purgeableSnapshotCount.toLocaleString()} purgeable` : undefined}
+        value={snapshotCount == null ? "Unavailable" : `${snapshotCount.toLocaleString()} local`} />}
     </ul>
   </section>;
 }
 
-export function VolumeList({ summary, error, supported }: { summary: VolumeStorageSummary | null; error: boolean; supported: boolean }) {
+export function VolumeList({ summary, error, supported, mac }: { summary: VolumeStorageSummary | null; error: boolean; supported: boolean; mac: boolean }) {
   if (!supported) return <p className="org-fact">Disk figures need a newer backend.</p>;
   if (error) return <p className="org-fact err" role="alert">Couldn’t load your disks. Refresh to try again.</p>;
   if (!summary) return <Busy className="op-wait">Reading your disks…</Busy>;
   if (!summary.supported) return <p className="org-fact">Disk figures are not supported on this computer.</p>;
   if (!summary.volumes.length) return <p className="org-fact">No local disks found.</p>;
-  return <>{[...summary.volumes].sort((a, b) => Number(b.isStartup) - Number(a.isStartup)).map((volume) => <Volume key={volume.mountPath} volume={volume} />)}
+  return <>{[...summary.volumes].sort((a, b) => Number(b.isStartup) - Number(a.isStartup)).map((volume) => <Volume key={volume.mountPath} volume={volume} mac={mac} />)}
     <p className="org-fact">Disks can share space, so these figures are not additive.</p></>;
 }

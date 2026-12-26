@@ -108,8 +108,8 @@ button,a,select,label,summary,[role=button]{cursor:default}
 /* banners and notes: plain text with a coloured word, no panels */
 .fp-sky .banner,.fp-sky .op-banner{background:none;border:0;border-left:0;padding:0;margin:0 0 12px;color:var(--ink-dim);font-size:var(--t-small);border-radius:0;box-shadow:none}
 .fp-sky .op-banner.ok{background:none;align-items:center}
-.fp-sky .banner.err,.fp-sky .op-banner.err{color:var(--failed-text)}
-.fp-sky .banner.warn,.fp-sky .op-banner.warn{color:var(--partial)}
+.fp-sky .banner.err,.fp-sky .op-banner.err{background:none;border:0;color:var(--failed-text)}
+.fp-sky .banner.warn,.fp-sky .op-banner.warn{background:none;border:0;color:var(--partial)}
 .fp-sky .banner b{color:var(--ink)}
 .fp-sky [class*=update],.fp-sky .updbanner{background:none;border:0;border-radius:0;padding:0;box-shadow:none}
 .fp-sky .chip{background:var(--control-quiet);border:0;color:var(--ink-dim);border-radius:12px;padding:2px 10px;font-size:14px}

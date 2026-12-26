@@ -10,13 +10,14 @@ import { loadRecent, removeRecent, type RecentJunkOp } from "./recent";
 import { undoRun } from "./undoRun";
 
 /** Where the items of a run are now. One run can end in more than one place. */
-function whereItWent(op: RecentJunkOp, trashLabel: string, canRelease: boolean): string {
+function whereItWent(op: RecentJunkOp, trashLabel: string, canRelease: boolean, trashUndoable: boolean): string {
   const days = plural(op.days, "day"), reviewed = op.reviewedBytes ?? 0;
   return [
     op.quarantinedBytes > 0 && `${size(op.quarantinedBytes)} is kept for ${days}. Your free space grows after the ${days}${canRelease ? ", or now if you delete them" : ""}.`,
     reviewed > 0 && `${size(reviewed)} was moved to your review folder.`,
     op.trashedBytes > 0 && `${size(op.trashedBytes)} was moved to ${trashLabel}.`,
-    "You can undo.",
+    // Without a known place in the Trash, the person puts them back from there.
+    op.trashedBytes > 0 && !trashUndoable ? `You can undo the rest; put these back from ${trashLabel} itself.` : "You can undo.",
   ].filter(Boolean).join(" ");
 }
 
@@ -64,7 +65,7 @@ export function RecentJunkNotice({ refreshKey }: { refreshKey: unknown }) {
       <button type="button" className="btn sm" disabled={busy} onClick={() => setAsking(null)}>Keep for Undo</button>
     </div>;
     return <div key={op.opId} className="review-note">
-      <span>You cleaned {plural(op.moved, "item")} {ago(op.at)}. {whereItWent(op, trashLabel, canRelease)}</span>
+      <span>You cleaned {plural(op.moved, "item")} {ago(op.at)}. {whereItWent(op, trashLabel, canRelease, !!state.backend?.capabilities.trashUndo)}</span>
       <button type="button" className="btn sm" disabled={busy} onClick={() => { void undo(op); }}>Undo</button>
       {held && canRelease && <button type="button" className="btn sm" disabled={busy} onClick={() => setAsking(op.opId)}>Delete Now</button>}
     </div>;

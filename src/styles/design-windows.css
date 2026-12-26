@@ -1,0 +1,36 @@
+/* What only Windows needs. */
+
+/* The Settings window closes the Windows way: a cross on the right instead of the Mac's coloured buttons on the left. */
+.fp-sky.plat-win .settings-win .st-light{display:none}
+.fp-sky.plat-win .settings-win .st-close{left:auto;right:10px;top:7px;width:28px;height:28px;padding:0;border-radius:6px}
+.fp-sky.plat-win .settings-win .st-close:hover{background:rgba(255,255,255,.12)}
+.fp-sky.plat-win .settings-win .st-close span{position:relative;width:100%;height:100%;border-radius:0;background:none}
+.fp-sky.plat-win .settings-win .st-close span::before,.fp-sky.plat-win .settings-win .st-close span::after{content:"";position:absolute;left:8px;right:8px;top:calc(50% - .75px);height:1.5px;background:var(--ink-dim);transform:rotate(45deg)}
+.fp-sky.plat-win .settings-win .st-close span::after{transform:rotate(-45deg)}
+
+/* Contrast themes (Windows Settings › Accessibility). They remove every background colour, and with it whatever is
+   shown by a background alone: the chosen tab, switches, ticks, buttons, windows and the bars of Storage. */
+@media (forced-colors:active){
+  :root .app-shell.fp-sky .btn,:root .app-shell.fp-sky :is(.scn-chip,.fld select,.conflict-pick select,.pop-btn,.org-quiet,.topnav-icon,.topnav-badge){border:1px solid ButtonText}
+  :root .app-shell.fp-sky .btn:disabled{border-color:GrayText;color:GrayText}
+  :root .app-shell.fp-sky :is(dialog,.modal,.toast,.settings-win,[role=dialog],[role=menu],[role=listbox]){border:1px solid CanvasText}
+  :root .app-shell.fp-sky .btn.pri:not(:disabled),
+  :root .app-shell.fp-sky .scn-chip.on,:root .app-shell.fp-sky .topnav-tab.on,:root .app-shell.fp-sky .topnav-icon.on,:root .app-shell.fp-sky .settings-win .st-nav button[aria-current=true]{forced-color-adjust:none;background:Highlight;border-color:Highlight;color:HighlightText}
+  :root .app-shell.fp-sky :is(.scn-chip,.topnav-tab).on *{color:inherit;background:none}
+  :root .app-shell.fp-sky .topnav-tab.on .topnav-badge{border-color:HighlightText;color:HighlightText}
+  :root .app-shell.fp-sky :is(.review-tabs button,.org-tab,.xfer-tabs button,.history-chip):not(.on){border-bottom-color:Canvas}
+  :root .app-shell.fp-sky :is(.review-tabs button,.org-tab,.xfer-tabs button,.history-chip).on{border-bottom-color:Highlight}
+
+  :root .app-shell.fp-sky input:is([type=checkbox],[type=radio]):is(:checked,:indeterminate),
+  :root .app-shell.fp-sky [role=radio][aria-checked=true] :is(.xfer-radio,.st-radio){forced-color-adjust:none;background:Highlight;border-color:Highlight}
+  :root .app-shell.fp-sky input:is([type=checkbox]:indeterminate,[type=radio]:checked)::after,:root .app-shell.fp-sky .xfer-radio::after{forced-color-adjust:none;background:HighlightText}
+  :root .app-shell.fp-sky input[type=checkbox]:checked::after{border-color:HighlightText}
+  :root .app-shell.fp-sky :is(.toggle,.settings-win .st-switch){forced-color-adjust:none;box-sizing:border-box;background:Canvas;border:1px solid CanvasText}
+  :root .app-shell.fp-sky .toggle::after,:root .app-shell.fp-sky .settings-win .st-switch>span{background:CanvasText;margin:-1px}
+  :root .app-shell.fp-sky .toggle.on,:root .app-shell.fp-sky .settings-win .st-switch[aria-checked=true]{background:Highlight;border-color:Highlight}
+  :root .app-shell.fp-sky .toggle.on::after,:root .app-shell.fp-sky .settings-win .st-switch[aria-checked=true]>span{background:HighlightText}
+  :root .app-shell.fp-sky .settings-win .st-close span::before,:root .app-shell.fp-sky .settings-win .st-close span::after{forced-color-adjust:none;background:CanvasText}
+
+  /* Colours that say which kind of file or how full a disk is keep their own values. */
+  :root .app-shell.fp-sky :is(.fp-sq,.scn-sq,.org-square,.org-bar,.org-bar *,[role=progressbar],[role=progressbar] i){forced-color-adjust:none}
+}

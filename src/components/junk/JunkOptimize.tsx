@@ -90,7 +90,7 @@ export function JunkHistoryList() {
       <span>{KIND[op.kind]} · {plural(op.items, "item")} · {STATUS[op.status]}
         <span className="junk-sub"> · {ago(op.startedAt)}
           {op.setAsideBytes > 0 && ` · ${size(op.setAsideBytes)} set aside`}
-          {op.removedBytes + op.trashedBytes > 0 && ` · ${size(op.removedBytes + op.trashedBytes)} freed`}
+          {op.removedBytes + op.trashedBytes + (op.uninstalledBytes ?? 0) > 0 && ` · ${size(op.removedBytes + op.trashedBytes + (op.uninstalledBytes ?? 0))} freed`}
           {op.canUndo && op.undoUntil && ` · undo until ${new Date(op.undoUntil).toLocaleDateString()}`}</span></span>
       {op.canUndo && <button type="button" className="btn sm" disabled={undoing !== null} onClick={() => { void undo(op.opId); }}>{undoing === op.opId ? "Undoing…" : "Undo"}</button>}
     </li>)}</ul>}

@@ -4,6 +4,7 @@ import type { JunkItem } from "@bindings/JunkItem";
 import type { JunkScanSummary } from "@bindings/JunkScanSummary";
 import type { OrphanScanSummary } from "@bindings/OrphanScanSummary";
 import type { SystemJunkSummary } from "@bindings/SystemJunkSummary";
+import { SYSTEM_ASKS } from "../../lib/osWords";
 import type { CleanItem } from "./model";
 
 /** Fallback only: the real number is the plan's quarantineDays, known once a preview exists. */
@@ -64,7 +65,7 @@ export function systemItems(summary: SystemJunkSummary): CleanItem[] {
     ...base, key: `junk:system:${item.id}`, category: "system", target: { type: "junk", kind: "system", id: item.id },
     name: item.label, path: item.location, folder: item.location, sizeBytes: item.totalBytes, measuredAt: summary.measuredAt,
     reason: item.rebuildNote, proof: false, preselect: false, fileCount: item.entryCount,
-    handling: "Asks for your computer password once, then removes it for good. This can’t be undone.",
+    handling: `${SYSTEM_ASKS.short} once, then removes it for good. This can’t be undone.`,
     caution: [item.note, `Only files older than ${item.minAgeDays} days are removed.`].filter(Boolean).join(" "),
   }));
 }

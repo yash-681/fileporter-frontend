@@ -10,6 +10,26 @@ Features added in 0.7.0 are shown only when `app_ping` lists their command.
 The browser-only prototype continues to use sample data.
 Sharing and the other live workflows still need end-to-end desktop verification.
 
+## How FilePorter is put together
+
+| Repository | What it holds | Who can see it |
+|---|---|---|
+| `yash-681/fileporter-backend` | Rust core and the desktop app; builds every version | Private |
+| `yash-681/fileporter-frontend` | The interface (React), branch `production` | Public |
+| `yash-681/fileporter-website` | The website, download buttons, install commands, statistics | Private |
+| [`yash-681/fileporter-releases`](https://github.com/yash-681/fileporter-releases) | Only the installers and update files of every version, no code | Public |
+
+**Why a separate releases repository:** people download FilePorter, and installed copies look for updates, without signing in to GitHub. That needs a public place, while the code can stay private.
+
+**How a version gets out:**
+
+1. Raise the version in the backend (`Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`), and push `production` in both the frontend and the backend.
+2. Push a tag such as `v0.4.0` in the backend. GitHub builds and signs the Mac and Windows installers and puts them in a release there.
+3. In the backend, run `scripts/publish-release.sh v0.4.0`. It copies that release to `fileporter-releases` and makes it the latest. **Only now can anybody get it.**
+4. The website's buttons, the install commands and the update check in the app all read the latest release in `fileporter-releases`, so nothing else has to be changed.
+
+Versions up to 0.3.0 look for updates in `fileporter-backend`. Once that is private they no longer find any, so those people install the new version once from [fileporter.pages.dev](https://fileporter.pages.dev).
+
 ## Run
 
 Clone the frontend and backend as sibling directories. The frontend imports generated types from the
@@ -17,11 +37,11 @@ backend's `bindings/` directory, so the backend checkout is required even for th
 This UI needs backend contract 0.7.0 (`production` branch, v0.2.2, or later):
 
 ```bash
-git clone https://github.com/rajbishaw/fileporter-frontend.git fileporter-frontend
-git clone -b develop https://github.com/yash-681/fileporter-backend.git fileporter-backend
+git clone -b production https://github.com/yash-681/fileporter-frontend.git fileporter-frontend
+git clone -b production https://github.com/yash-681/fileporter-backend.git fileporter-backend
 ```
 
-The backend's `src-tauri/tauri.conf.json` (on `develop`) already points at this repo: `build.devUrl` is
+The backend's `src-tauri/tauri.conf.json` already points at this repo: `build.devUrl` is
 `http://localhost:1420`, `build.frontendDist` is `../../fileporter-frontend/dist`, and the CSP is the strict one.
 Keep the two checkouts side by side with these folder names.
 

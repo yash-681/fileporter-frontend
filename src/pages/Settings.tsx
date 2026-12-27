@@ -137,7 +137,7 @@ function Settings() {
     ["short", `Shortened path (${mac ? "…/Work/file.pptx" : "…\\Work\\file.pptx"})`],
     ["full", "Full path"],
   ];
-  const home = mac ? "/Users/yashwant" : "C:\\Users\\yashwant";
+  const home = mac ? "/Users/alex" : "C:\\Users\\alex";
   const sep = mac ? "/" : "\\";
   const capabilities: [string, string][] = mac
     ? [

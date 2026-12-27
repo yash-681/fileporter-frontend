@@ -30,7 +30,7 @@ export async function launch() {
 
 /**
  * Opens a page on the mock backend. `options.overrides` patches fixtures; `options.respond` is a function source
- * `(cmd, args) => value | undefined` evaluated in the page; `options.storage` seeds localStorage.
+ * `(cmd, args) => value | undefined` evaluated in the page; `options.storage` seeds localStorage; `options.hello` keeps the hello.
  */
 export async function openPage(browser, url, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
@@ -40,6 +40,8 @@ export async function openPage(browser, url, options = {}) {
   page.on("pageerror", (e) => errors.push(`PAGEERROR: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error" && !/favicon|DevTools/.test(m.text())) errors.push(m.text().slice(0, 300)); });
   page.on("dialog", (d) => { errors.push(`NATIVE ${d.type()}: ${d.message()}`); d.dismiss().catch(() => {}); });
+  // Only the setup suite wants a new installation's hello.
+  if (!options.hello) await page.addInitScript(() => { localStorage.setItem("fileporter.welcomed", "1"); });
   if (options.storage) await page.addInitScript((entries) => { for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v); }, options.storage);
   // The 3D brain is off in tests: several test browsers drawing it at once starve the graphics chip. E2E_BRAIN=1 turns it on.
   if (!process.env.E2E_BRAIN) await page.addInitScript(() => { window.__FP_NO_BRAIN__ = true; });

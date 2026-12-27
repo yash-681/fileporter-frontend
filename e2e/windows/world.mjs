@@ -69,6 +69,7 @@ function answers() {
     app_ping: { ...fixture("app_ping"), appVersion: "0.3.0", os: "windows", osVersion: "Windows 11 Pro (10.0.22631)", dbReady: true, commands: commandNames() },
     platform_capabilities: { ...fixture("platform_capabilities", "windows"), folderMonitoring: true },
     app_update_check: null,
+    licence_status: fixture("licence_status", "porter"), // paid: the lock has its own suite
     startup_status: { sharing: "ready", fullDiskAccess: "notApplicable" },
     computer_access_status: fixture("computer_access_status", "not_applicable"),
     storage_volumes: { supported: true, volumes: [
@@ -184,7 +185,7 @@ export async function openPage(browser, base, url, { overrides, respond, apps, s
     for (const [k, v] of Object.entries(entries)) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
     window.__FP_NO_BRAIN__ = true;
     Object.defineProperty(navigator, "platform", { get: () => "Win32" });
-  }, { ...(setup ? {} : { "fileporter.setup.v1": "done" }), ...storage });
+  }, { ...(setup ? {} : { "fileporter.setup.v1": "done", "fileporter.welcomed": "1" }), ...storage });
   // Segoe UI is taller and wider than the Mac's font; Arial with its measures stands in for it where it isn't installed.
   await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
     const style = document.createElement("style");

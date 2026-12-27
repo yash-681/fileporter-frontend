@@ -18,8 +18,6 @@
 .apps-page .apps-search-clear{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:6px;background:none;color:var(--ink3)}
 .apps-page .apps-search-clear:hover{background:var(--row-hover);color:var(--ink)}
 .apps-page .apps-sort select{height:34px;padding:0 10px;background:var(--surf);font-weight:600;font-size:12.5px}
-.apps-page .apps-dir{width:34px;height:34px;padding:0;border-color:var(--line2);background:var(--surf);color:var(--ink2)}
-.apps-page .apps-dir:hover{background:var(--surf2);color:var(--ink)}
 
 .apps-page .apps-sectionhead{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin:18px 0 6px}
 .apps-page .apps-sectionhead h2{margin:0;font-size:13px;font-weight:600}

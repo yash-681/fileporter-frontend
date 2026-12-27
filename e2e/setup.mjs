@@ -1,5 +1,5 @@
-// The setup screen of a new installation, on the mock backend: real steps, one question at a time, never stuck, and the
-// whole-Mac scan it ends with. Usage: npm run dev (other terminal), then `npm run e2e:setup`. E2E_SHOTS=<folder> keeps pictures.
+// A new installation on the mock backend: the hello, setup (real steps, one question at a time, never stuck), the first scan
+// that only the user starts, and a total that is shown once and stays. Usage: npm run dev (other terminal), then `npm run e2e:setup`. E2E_SHOTS=<folder> keeps pictures.
 import { calls, launch, openPage } from "./lib.mjs";
 
 const COMMANDS = ["app_ping", "platform_capabilities", "settings_get", "folders_list", "folders_grant", "files_scan", "files_cancel", "operation_cancel", "scans_latest", "suggestions_list", "overview_summary",
@@ -20,7 +20,7 @@ const respond = (start) => `(cmd, args) => {
   if (cmd === "files_scan") return { operationId: "op-home" }; // stays running
   if (cmd === "junk_scan") return { supported: true, measuredAt: "2026-12-26T09:30:00Z", complete: true, totalBytes: 0, reclaimableBytes: 0, items: [] };
 }`;
-const options = (start = {}, extra = {}) => ({ respond: respond(start), overrides: { app_ping: { appVersion: "0.9.0", os: "macos", osVersion: "Mac OS 26.3.0", commands: extra.commands ?? COMMANDS, ...extra.ping }, scans_latest: null }, storage: extra.storage });
+const options = (start = {}, extra = {}) => ({ hello: true, respond: respond(start), overrides: { app_ping: { appVersion: "0.9.0", os: "macos", osVersion: "Mac OS 26.3.0", commands: extra.commands ?? COMMANDS, ...extra.ping }, scans_latest: null }, storage: extra.storage ?? { "fileporter.welcomed": "1" } });
 
 /** Setup and the first start of this version are behind us. */
 const DONE = { "fileporter.setup.v1": "done", "fileporter.version": "0.9.0" };
@@ -37,21 +37,53 @@ const expect = (cond, msg) => { if (!cond) throw new Error(msg); };
 const browser = await launch();
 const use = async (opts, fn) => { const s = await openPage(browser, "/?page=overview", opts); try { await fn(s.page); expect(!s.errors.length, s.errors.join(" | ")); } finally { await s.context.close(); } };
 const shot = (page, name) => process.env.E2E_SHOTS ? page.screenshot({ path: `${process.env.E2E_SHOTS}/${name}.png` }) : null;
+/** Files, rebuildable folders and junk each answer when the test says so. 5,000 more copies are reported but not listed:
+ *  they sit inside the rebuildable folder, so counting them would count that space twice. */
+const PARTS = (inner) => `async (cmd, args) => {
+  const hold = async (flag) => { while (!window[flag]) await new Promise((r) => setTimeout(r, 50)); };
+  if (cmd === "duplicates_find") return { operationId: "op-copies" };
+  if (cmd === "suggestions_list") { await hold("__SHOW__");
+    const kind = args.req.kinds[0], items = kind === "installer" ? [{ suggestionId: "s1", kind, fileId: "f1", name: "Setup.dmg", path: "/Users/alex/Downloads/Setup.dmg", location: ["Downloads"], sizeBytes: 9e8, modifiedAt: "2026-10-01T00:00:00Z", reason: "Already installed" }]
+      : kind === "duplicates" ? [{ suggestionId: "s2", kind, fileId: "f2", name: "a.js", path: "/Users/alex/web/node_modules/a.js", location: ["web", "node_modules"], sizeBytes: 1e6, modifiedAt: "2026-10-01T00:00:00Z", reason: "Copy", keepFileId: "f3" }] : [];
+    const extra = kind === "duplicates" ? 5000 : 0;
+    return { items, totals: [{ kind, count: items.length + extra, bytes: items.reduce((n, i) => n + i.sizeBytes, 0) + extra * 1e6 }], duplicatesChecked: true }; }
+  if (cmd === "regenerable_folders_list") { await hold("__MORE__");
+    return { items: [{ path: "/Users/alex/web/node_modules", name: "node_modules", relPath: "web/node_modules", kind: "nodeModules", sizeBytes: 3e8, fileCount: 900, projectRelPath: "web", projectName: "web", restoreHint: "npm install" }], totalBytes: 3e8, fileCount: 900 }; }
+  if (cmd === "junk_scan") { await hold("__JUNK__");
+    return { supported: true, measuredAt: "2026-12-26T09:30:00Z", complete: true, totalBytes: 5e8, reclaimableBytes: 5e8, items: [{ id: "user-caches", label: "App caches", location: "~/Library/Caches", risk: "safe", mode: "quarantine", status: "measured", totalBytes: 5e8, reclaimableBytes: 5e8, fileCount: 10, candidateCount: 3, sizeBasis: "allocated", rebuildNote: "Apps make these again.", minAgeDays: 0, accessDenied: false, notes: [], measuredAt: "2026-12-26T09:30:00Z", cached: false }] }; }
+  return (${inner})(cmd, args);
+}`;
+/** Notes every different total that appears, however briefly. */
+const watchTotals = (page) => page.evaluate(() => {
+  window.__TOTALS__ = [];
+  const look = () => { const t = document.querySelector(".fp-total")?.textContent; if (t && window.__TOTALS__.at(-1) !== t) window.__TOTALS__.push(t); };
+  new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); look();
+});
 const mac = (page, patch) => page.evaluate((p) => Object.assign(window.__MAC__, p), patch);
 const of = async (page, cmd) => (await calls(page)).filter((c) => c.cmd === cmd);
 const heading = (page, name) => page.getByRole("heading", { level: 1, name }).waitFor({ timeout: 8000 });
+/** Setup is over: the first scan is offered and nothing has been looked at. */
+const offered = async (page) => {
+  await heading(page, "Find space you can free up");
+  await page.getByRole("button", { name: "Start Your First Scan" }).waitFor();
+  await page.waitForTimeout(600);
+  for (const cmd of ["computer_access_grant", "files_scan", "junk_scan"]) expect(!(await of(page, cmd)).length, `${cmd} ran by itself`);
+};
 const row = (page, name) => page.locator(".setup li", { hasText: name });
 const waiting = (page, name) => row(page, name).getByText("Waiting for you").waitFor({ timeout: 8000 });
 
 const all = [
-  ["U-01", "Everything ready: setup runs by itself and the home folder is being scanned, no picker", () => use(options(), async (page) => {
+  ["U-01", "Everything ready: setup runs by itself, then waits; the first scan starts only when it is pressed", () => use(options(), async (page) => {
+    await offered(page);
+    expect(!(await of(page, "computer_access_status")).length, "macOS would ask folder by folder although it has full access");
+    expect((await of(page, "sharing_begin")).length === 1, "sharing must be started once");
+    await shot(page, "first-scan");
+    await page.getByRole("button", { name: "Start Your First Scan" }).click();
     await heading(page, "Scanning");
     const grant = await of(page, "computer_access_grant"), scans = await of(page, "files_scan");
     expect(JSON.stringify(grant.map((c) => c.req)) === '[{"ids":["home"]}]', JSON.stringify(grant));
     expect(scans.length === 1 && scans[0].req.folderId === "fld-home", JSON.stringify(scans));
     expect(!(await of(page, "folders_grant")).length, "a folder picker was opened");
-    expect(!(await of(page, "computer_access_status")).length, "macOS would ask folder by folder although it has full access");
-    expect((await of(page, "sharing_begin")).length === 1, "sharing must be started once");
     await shot(page, "scanning");
   })],
   ["U-02", "Keychain question open: the screen says so, asks for nothing else, and goes on once answered", () => use(options({ sharing: "starting" }), async (page) => {
@@ -61,11 +93,11 @@ const all = [
     for (const cmd of ["computer_access_status", "computer_access_grant", "junk_scan", "files_scan"]) expect(!(await of(page, cmd)).length, `${cmd} ran while the question was open`);
     await shot(page, "keychain");
     await mac(page, { sharing: "ready" });
-    await heading(page, "Scanning");
+    await offered(page);
   })],
   ["U-03", "Keychain denied: that step is skipped, the rest goes on", () => use(options({ sharing: "unavailable" }), async (page) => {
     await row(page, "Getting file sharing ready").getByText("Skipped").waitFor();
-    await heading(page, "Scanning");
+    await offered(page);
   })],
   ["U-04", "Full Disk Access comes first; once it is on, setup waits for the restart and starts nothing that it would cut off", () => use(options({ disk: "restricted" }), async (page) => {
     await waiting(page, "Getting access to your files");
@@ -85,36 +117,37 @@ const all = [
     await page.addInitScript(() => { window.__MAC__ = { sharing: "ready", disk: "granted", folders: "accessible", home: "granted" }; });
     await page.reload();
     await heading(page, "Setting things up for you");
-    await heading(page, "Scanning");
+    await offered(page);
     expect((await of(page, "sharing_begin")).length === 1 && !(await of(page, "open_privacy_settings")).length, "asked again");
   })],
-  ["U-05", "Without it: macOS asks folder by folder, then about the Keychain, then the scan starts", () => use(options({ disk: "restricted", folders: "restricted" }), async (page) => {
+  ["U-05", "Without it: macOS asks folder by folder, then about the Keychain, then the first scan is offered", () => use(options({ disk: "restricted", folders: "restricted" }), async (page) => {
     await waiting(page, "Getting access to your files");
     await page.getByRole("button", { name: "Continue Without It" }).click();
     await row(page, "Getting access to your files").getByText("Partly").waitFor();
-    await heading(page, "Scanning");
+    await offered(page);
     const order = (await calls(page)).map((c) => c.cmd).filter((c) => ["computer_access_status", "sharing_begin", "files_scan"].includes(c));
-    expect(order.join() === "computer_access_status,sharing_begin,files_scan", order.join());
+    expect(order.join() === "computer_access_status,sharing_begin", order.join());
   })],
   ["U-06", "It happens once: the next start opens the app", () => use(options({}, { storage: DONE }), async (page) => {
     await heading(page, "Find space you can free up");
     expect(!(await of(page, "startup_status")).length, "setup ran again");
     expect((await of(page, "sharing_begin")).length === 1, "sharing was not started");
-    await page.getByRole("button", { name: "Scan This Mac" }).click();
+    await page.getByRole("button", { name: "Start Your First Scan" }).click();
     await heading(page, "Scanning");
     expect((await of(page, "files_scan"))[0].req.folderId === "fld-home", "not the home folder");
   })],
   ["U-07", "Home can’t be opened: the app says why and offers the scan again", () => use(options({ home: "denied" }), async (page) => {
-    await heading(page, "Find space you can free up");
+    await page.getByRole("button", { name: "Start Your First Scan" }).click();
     await page.getByText("FilePorter can’t open this folder.").first().waitFor();
-    await page.getByRole("button", { name: "Scan This Mac" }).waitFor();
+    await page.getByRole("button", { name: "Start Your First Scan" }).waitFor();
   })],
   ["U-08", "Windows: no Mac wording and no System Settings", () => use(options({ disk: "notApplicable", sharing: "starting" }, { ping: { os: "windows", osVersion: "Windows 11" } }), async (page) => {
     await page.waitForTimeout(2500);
     const text = await page.locator(".setup").innerText();
     expect(!/mac|keychain|System Settings/i.test(text), text);
     await mac(page, { sharing: "ready" });
-    await heading(page, "Scanning");
+    await offered(page);
+    expect(!/\bmac\b/i.test(await page.locator(".clean-landing").innerText()), "Mac wording on Windows");
   })],
   ["U-09", "An older backend skips setup and keeps choosing folders", () => use(options({}, { commands: COMMANDS.filter((c) => !/startup|computer/.test(c)) }), async (page) => {
     await heading(page, "Find space you can free up");
@@ -130,7 +163,7 @@ const all = [
     await page.keyboard.press("Meta+,");
     expect(await page.getByRole("heading", { name: "Setting things up for you" }).isVisible(), "a shortcut left setup");
     await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
-    await heading(page, "Scanning");
+    await offered(page);
   })],
   ["U-11", "After an update on a Mac: what macOS forgot is asked for again, in the same order, and no new scan starts", () => use(options({ disk: "restricted" }, { storage: { ...DONE, "fileporter.version": "0.8.0" } }), async (page) => {
     await heading(page, "Updated to 0.9.0");
@@ -160,27 +193,25 @@ const all = [
       expect(!(await of(page, "files_scan")).length, "started a second time");
     });
   }],
-  ["U-14", "Results: the page says what it waits for, and shows them before the slow folder search ends", () => {
+  ["U-14", "The total is shown once, when every part is counted; it never starts small and jumps", () => {
     const base = options({ granted: true }, { commands: [...COMMANDS, "regenerable_folders_list"], storage: { ...DONE, "fileporter.knownScans.v1": JSON.stringify({ "fld-home": SCAN }) } });
-    const inner = base.respond;
-    const hold = `async (cmd, args) => {
-      if (cmd === "suggestions_list") { while (!window.__SHOW__) await new Promise((r) => setTimeout(r, 50));
-        const old = args.req.kinds[0] === "installer"; const items = old ? [{ suggestionId: "s1", kind: "installer", fileId: "f1", name: "Setup.dmg", path: "/Users/alex/Downloads/Setup.dmg", location: ["Downloads"], sizeBytes: 9e8, modifiedAt: "2026-10-01T00:00:00Z", reason: "Already installed" }] : [];
-        return { items, totals: [{ kind: args.req.kinds[0], count: items.length, bytes: items.length * 9e8 }], duplicatesChecked: true }; }
-      if (cmd === "regenerable_folders_list") { while (!window.__MORE__) await new Promise((r) => setTimeout(r, 50));
-        return { items: [{ path: "/Users/alex/web/node_modules", name: "node_modules", relPath: "web/node_modules", kind: "nodeModules", sizeBytes: 3e8, fileCount: 900, projectRelPath: "web", projectName: "web", restoreHint: "npm install" }], totalBytes: 3e8, fileCount: 900 }; }
-      return (${inner})(cmd, args);
-    }`;
-    return use({ ...base, respond: hold }, async (page) => {
+    return use({ ...base, respond: PARTS(base.respond) }, async (page) => {
       await heading(page, "Opening your results");
-      await page.getByText("Reading what the last scan found").waitFor();
-      await shot(page, "opening");
-      await page.evaluate(() => { window.__SHOW__ = true; });
-      await page.getByRole("heading", { level: 1, name: /900 MB found/ }).waitFor();
-      await page.getByText("Updating…").waitFor();
+      await watchTotals(page);
+      const state = (name) => page.locator(".clean-counting li", { hasText: name }).locator(".clean-line-state").innerText();
+      for (const [flag, name] of [["__SHOW__", "Your files"], ["__JUNK__", "App caches and leftovers"]]) {
+        expect(await state(name) === "Counting", `${name} was ticked too early`);
+        await page.evaluate((f) => { window[f] = true; }, flag);
+        await page.waitForTimeout(700);
+        expect(await state(name) === "Counted", `${name} isn’t ticked`);
+        expect(!(await page.locator(".fp-total").count()), "a part of the total was shown as if it were all of it");
+        await shot(page, `counting-${name.split(" ")[1]}`);
+      }
       await page.evaluate(() => { window.__MORE__ = true; });
-      await page.getByRole("heading", { level: 1, name: /1\.2 GB found/ }).waitFor();
-      await page.getByText("Updating…").waitFor({ state: "detached" });
+      await page.getByRole("heading", { level: 1, name: /1\.7 GB found/ }).waitFor();
+      await page.waitForTimeout(1200);
+      expect((await page.evaluate(() => window.__TOTALS__)).join() === "1.7 GB", `totals on screen: ${await page.evaluate(() => window.__TOTALS__)}`);
+      await shot(page, "total");
     });
   }],
   ["U-15", "An update shows each step with real numbers, in the banner and in Settings; a failure says why and can be repeated", () => {
@@ -215,6 +246,62 @@ const all = [
       await page.locator(".settings-win").getByRole("button", { name: "Try Again" }).click();
       await page.locator(".settings-win").getByText("Reaching the download server").waitFor();
       expect((await of(page, "app_update_install")).length === 2 && (await of(page, "app_update_check")).length === 1, "asked for the version more than once");
+    });
+  }],
+  ["U-16", "A new installation says hello first and asks for nothing until Get Started; the hello comes once", () => use(options({ disk: "restricted" }, { storage: {} }), async (page) => {
+    await heading(page, "What should we call you?");
+    await shot(page, "name");
+    await page.keyboard.type("  Alex ");
+    await page.keyboard.press("Enter");
+    await heading(page, "Hi Alex, welcome to FilePorter");
+    await page.waitForTimeout(1900);
+    await shot(page, "hello");
+    for (const cmd of ["startup_status", "sharing_begin", "computer_access_status", "computer_access_grant", "files_scan", "junk_scan", "open_privacy_settings"]) expect(!(await of(page, cmd)).length, `${cmd} ran behind the hello`);
+    expect(await page.evaluate(() => document.activeElement?.textContent) === "Get Started", "Return doesn’t go on");
+    await page.setViewportSize({ width: 900, height: 600 });
+    await shot(page, "hello-small");
+    expect(await page.evaluate(() => { const m = document.querySelector(".setup"); return m.scrollHeight <= m.clientHeight; }), "cut off in the smallest window");
+    await page.keyboard.press("Enter");
+    await heading(page, "Setting things up for you");
+    await waiting(page, "Getting access to your files");
+    const named = (await of(page, "settings_set")).map((c) => c.req.deviceName);
+    expect(named.join() === "Alex" && !(await of(page, "sharing_begin")).length, `named ${JSON.stringify(named)}, or sharing began first`);
+    await page.reload();
+    await heading(page, "Setting things up for you");
+    expect(!(await page.getByText(/Welcome to FilePorter|What should we call you/i).count()), "the restart of setup brought the hello back");
+  })],
+  ["U-18", "The name can be skipped; the computer then keeps its own", () => use(options({ disk: "restricted" }, { storage: {} }), async (page) => {
+    await page.getByRole("button", { name: "Skip" }).click();
+    await heading(page, "Hi. Welcome to FilePorter");
+    await page.getByRole("button", { name: "Get Started" }).click();
+    await waiting(page, "Getting access to your files");
+    expect(!(await of(page, "settings_set")).length, "a name was saved");
+  })],
+  ["U-17", "From the first scan to the total: copies, folders and app junk are all in the first number shown", () => {
+    const base = options({ granted: true }, { commands: [...COMMANDS, "regenerable_folders_list", "duplicates_find"], storage: DONE });
+    return use({ ...base, respond: PARTS(base.respond) }, async (page) => {
+      await page.getByRole("button", { name: "Start Your First Scan" }).click();
+      await heading(page, "Scanning");
+      await watchTotals(page);
+      await page.evaluate(() => { window.__SHOW__ = window.__MORE__ = true; });
+      const summary = { ...SCAN, status: "completed" };
+      await emit(page, "scan://completed", { operationId: "op-home", summary });
+      await page.getByText(/Checking for identical copies/).waitFor();
+      await page.waitForTimeout(500);
+      expect(!(await of(page, "suggestions_list")).length, "results were read before the copies were checked");
+      await emit(page, "op://completed", { operationId: "op-copies", status: "completed" });
+      await heading(page, "Adding everything up");
+      await page.waitForTimeout(700);
+      expect(!(await page.locator(".fp-total").count()), "a total without app junk");
+      await page.evaluate(() => { window.__JUNK__ = true; });
+      await page.getByRole("heading", { level: 1, name: /1\.7 GB found/ }).waitFor();
+      await page.waitForTimeout(1200);
+      expect((await page.evaluate(() => window.__TOTALS__)).join() === "1.7 GB", `totals on screen: ${await page.evaluate(() => window.__TOTALS__)}`);
+      // The parts add up to the headline, and the review says the same number.
+      const gb = (await page.locator(".fp-val").allInnerTexts()).reduce((sum, t) => sum + parseFloat(t) * (/GB/.test(t) ? 1 : 1e-3), 0);
+      expect(Math.abs(gb - 1.7) < 0.06, `the parts add up to ${gb}`);
+      await page.getByRole("button", { name: "Review results" }).click();
+      await page.getByText(/of 1\.7 GB found/).waitFor();
     });
   }],
 ];

@@ -20,6 +20,7 @@ import { inferFileKind } from "../lib/categoryFiles";
 import { cx } from "../lib/cx";
 import { fmt } from "../lib/format";
 import { KIND_HINTS, KIND_SQUARES, folderOf, kindOfFolder, lastName, leftReason, planAction, planQuestion, planWords, things, tilde, titleSize } from "../components/organize/planText";
+import { usePlaceText } from "../lib/placeText";
 import { useApp } from "../state/AppContext";
 import { createCell, useCell } from "../state/cell";
 
@@ -52,6 +53,8 @@ function narrow(plan: Plan, only: ReadonlySet<string>): Plan {
     totalBytes: actions.filter(changes).reduce((sum, action) => sum + action.sizeBytes, 0),
     needsReplaceConfirmation: actions.some((action) => action.conflict?.policy === "replace"), byKind: undefined, nextActionsCursor: undefined };
 }
+
+const IN_PLACE = "These files are already in their folders, or belong to a code project that stays together.";
 
 export function usePlanFlow(onFinished?: (result: OpCompleted) => void, onStale?: () => void) {
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -90,7 +93,10 @@ export function usePlanFlow(onFinished?: (result: OpCompleted) => void, onStale?
     try {
       const full = await loadPlanActions(loaded ?? await request.make(request.only));
       if (mine !== turn.current) return;
-      setPlan(request.only && full.kind === "categorize" ? narrow(full, new Set(request.only)) : full);
+      const planned = request.only && full.kind === "categorize" ? narrow(full, new Set(request.only)) : full;
+      // Files that are in their folder already are not part of the plan. Say so here, rather than open an empty preview.
+      if (planned !== full && !planned.actionCount) setError({ code: "E_INVALID_INPUT", message: IN_PLACE, retryable: false });
+      else setPlan(planned);
     } catch (e) {
       if (mine !== turn.current) return;
       const failure = toAppError(e);
@@ -174,7 +180,7 @@ export function PlanStatus({ flow }: { flow: PlanFlow; runningLabel?: string }) 
     <div className="plan-status" aria-live="polite">
       {error && <div className="op-banner err" role="alert">
         <XCircle size={16} aria-hidden="true" />
-        <div className="op-banner-body"><b>{isAllProtected(error) ? "Nothing to change" : error.code === "E_PLAN_STALE" ? "Files changed since the preview" : error.code === "E_NOT_FOUND" ? "This preview is no longer available" : "Couldn’t complete that"}</b>
+        <div className="op-banner-body"><b>{isAllProtected(error) ? "Nothing to change" : error.code === "E_PLAN_STALE" ? "Files changed since the preview" : error.code === "E_NOT_FOUND" ? "This preview is no longer available" : error.message === IN_PLACE ? "Nothing to move" : "Couldn’t complete that"}</b>
           <span>{isAllProtected(error) ? "Everything you picked is protected, so nothing was changed." : stale ? "Nothing was changed. Preview again to see what would happen now." : error.code === "E_INTERNAL" ? "Something unexpected went wrong. Nothing was changed." : error.message}</span></div>
         {isAllProtected(error) && <OpenProtectedButton />}
         {(stale || error.retryable) && <button className="btn sm" onClick={() => { void flow.preview(); }}>Preview Again</button>}
@@ -227,9 +233,9 @@ function groupActions(plan: Plan): PlanGroup[] {
 const grouped = (plan: Plan) => ["move", "copy", "archive"].includes(planAction(plan)) && plan.actions.every((action) => action.to);
 
 function FileLines({ plan, actions }: { plan: Plan; actions: PlannedAction[] }) {
-  const { state } = useApp();
   const [shown, setShown] = useState(50);
-  const where = (action: PlannedAction) => state.pathMode === "full" ? action.from : tilde(folderOf(action.from));
+  const placeText = usePlaceText();
+  const where = (action: PlannedAction) => placeText(folderOf(action.from));
   return <>
     {actions.slice(0, shown).map((action) => {
       const kind = plan.kind === "categorize" ? kindOfFolder(lastName(folderOf(action.to ?? ""))) : undefined;

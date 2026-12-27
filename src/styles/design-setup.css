@@ -11,3 +11,22 @@
 .fp-sky .setup-actions{display:flex;gap:10px;margin-top:28px}
 @media (max-height:680px){.fp-sky main.setup h1{font-size:42px}.fp-sky .setup .clean-lines li{min-height:52px}.fp-sky .setup-actions{margin-top:20px}}
 @media (prefers-reduced-motion:reduce){.fp-sky main.setup{animation:none}}
+
+/* The hello: "Hi." first, then the name, then what comes next. */
+.fp-sky main.setup-hello{animation:none}
+.fp-sky main.setup-hello h1>span{display:block}
+.fp-sky main.setup-hello .hello-hi{font-size:92px;line-height:1;margin-bottom:12px}
+.fp-sky main.setup-hello .hello-hi[data-size=medium]{font-size:64px}
+.fp-sky main.setup-hello .hello-hi[data-size=small]{font-size:44px;overflow-wrap:anywhere}
+.fp-sky main.setup-hello .setup-sub{min-height:0}
+.fp-sky .setup-name{width:100%}
+.fp-sky .setup-name input{display:block;width:100%;height:58px;margin-top:26px;padding:0 20px;border:1px solid var(--field-edge);border-radius:16px;background:var(--field);color:var(--ink);font:inherit;font-size:22px}
+.fp-sky .setup-name input:focus{outline:2px solid var(--link);outline-offset:1px}
+.fp-sky .setup-name .setup-actions{margin-top:20px}
+.fp-sky .setup-next{margin:18px 0 0;max-width:470px;font-size:var(--t-small);line-height:20px;color:var(--ink-dim)}
+.fp-sky main.setup-hello .hello-hi,.fp-sky main.setup-hello .hello-name,.fp-sky main.setup-hello>:not(h1){animation:hello-up .6s cubic-bezier(.2,.8,.2,1) backwards}
+.fp-sky main.setup-hello .hello-name{animation-delay:.55s}
+.fp-sky main.setup-hello>:not(h1){animation-delay:1.05s}
+@keyframes hello-up{from{opacity:0;transform:translateY(14px)}}
+@media (max-height:680px){.fp-sky main.setup-hello .hello-hi:not([data-size]){font-size:72px}}
+@media (prefers-reduced-motion:reduce){.fp-sky main.setup-hello .hello-hi,.fp-sky main.setup-hello .hello-name,.fp-sky main.setup-hello>:not(h1){animation:none}}

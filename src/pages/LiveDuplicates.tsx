@@ -1,21 +1,21 @@
-// Organize → Duplicates: identical files, folders that can be rebuilt and whole identical folders.
+// Organize → Duplicates: identical files and whole identical folders. Folders that can be rebuilt belong to Clean.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
 import type { AppError } from "@bindings/AppError";
-import type { CopyContext } from "@bindings/CopyContext";
 import type { DuplicateAction } from "@bindings/DuplicateAction";
 import type { DuplicateGroup } from "@bindings/DuplicateGroup";
 import type { DuplicateScope } from "@bindings/DuplicateScope";
+import type { DuplicatesListRequest } from "@bindings/DuplicatesListRequest";
 import type { DuplicatesPage } from "@bindings/DuplicatesPage";
 import type { FolderDuplicateSet } from "@bindings/FolderDuplicateSet";
 import type { KeepPolicy } from "@bindings/KeepPolicy";
 import type { OpProgress } from "@bindings/OpProgress";
-import type { RegenerableFolders } from "@bindings/RegenerableFolders";
 import type { ScanSummary } from "@bindings/ScanSummary";
 import { api } from "../backend/api";
 import { toAppError } from "../backend/call";
 import { track } from "../backend/events";
 import { hasCommand } from "../backend/features";
+import { PickBar } from "../components/organize/PickBar";
 import { agoText, dayText } from "../components/organize/ago";
 import { cx } from "../lib/cx";
 import { ALL_CONTEXTS, carrySelection, CONFIDENCE, CONTEXT_LABELS, initialSelection } from "../lib/duplicates";
@@ -26,12 +26,22 @@ import { useApp } from "../state/AppContext";
 import { createCell, useCell, type Cell } from "../state/cell";
 import { PlanScreen, PlanStatus, usePlanFlow } from "./LivePlan";
 
-type Section = "copies" | "regenerable" | "folders";
-const SECTIONS: [Section, string, string][] = [["copies", "Files", "duplicates_list"], ["regenerable", "Rebuildable folders", "regenerable_folders_list"], ["folders", "Folders", "folder_duplicates_list"]];
+type Section = "copies" | "folders";
+const SECTIONS: [Section, string, string][] = [["copies", "Files", "duplicates_list"], ["folders", "Folders", "folder_duplicates_list"]];
 type PageMeta = Omit<DuplicatesPage, "items" | "nextCursor">;
 const KEEP_POLICIES: { value: KeepPolicy; label: string }[] = [
-  { value: "oldest", label: "Oldest" }, { value: "newest", label: "Newest" }, { value: "shortestPath", label: "Shortest path" }, { value: "inFolder", label: "In a folder" },
+  { value: "oldest", label: "Keep the oldest copy" }, { value: "newest", label: "Keep the newest copy" }, { value: "shortestPath", label: "Keep the copy nearest the top" }, { value: "inFolder", label: "Keep the copy in a folder…" },
 ];
+/** Which groups are on show: the person's own files, every copy there is, or the groups they chose to keep. */
+type Show = "yours" | "all" | "kept";
+const SHOW: Record<Show, Pick<DuplicatesListRequest, "contexts" | "minSizeBytes" | "includeKept">> = {
+  yours: {}, all: { contexts: [...ALL_CONTEXTS], minSizeBytes: 0 }, kept: { contexts: [...ALL_CONTEXTS], minSizeBytes: 0, includeKept: true },
+};
+const PAGE = 50;
+/** The biggest page the backend gives; kept groups have to be picked out of all the others. */
+const PAGE_MAX = 200;
+/** Nothing to remove here: the person keeps every copy, or a code project or program needs them. */
+const fixed = (group: DuplicateGroup) => group.kept || group.context !== "user";
 const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 /** When each duplicate check finished. The backend doesn't keep the time, so it is known for this session only. */
 const checkedAt = new Map<string, number>();
@@ -56,8 +66,10 @@ function GroupRow({ name, about, size, each, open, onToggle, children }: { name:
   </li>;
 }
 
-function CopyLine({ name, about, path, checked, locked, disabled, onChange }: { name: string; about: string; path: string; checked: boolean; locked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
-  return <li className="dup-copy"><Tick checked={checked} disabled={disabled || locked} label={`Remove the copy in ${name}`} title={locked ? "One copy always stays" : undefined} onChange={onChange} />
+const intoView = (element: HTMLElement | null) => element?.scrollIntoView({ block: "nearest" });
+
+function CopyLine({ name, about, path, checked, locked, disabled, plain = false, onChange }: { /** Nothing to choose here. */ plain?: boolean; name: string; about: string; path: string; checked: boolean; locked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return <li className="dup-copy">{!plain && <Tick checked={checked} disabled={disabled || locked} label={`Remove the copy in ${name}`} title={locked ? "One copy always stays" : undefined} onChange={onChange} />}
     <span className="org-row-text"><b title={path}>{name}</b><span>{about}</span></span></li>;
 }
 
@@ -71,16 +83,17 @@ function CheckLine({ progress, where, onStop }: { progress: Cell<OpProgress | nu
 }
 
 function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
-  const { state } = useApp();
+  const { state, toast } = useApp();
   const ping = state.backend?.ping;
-  const [scope, setScope] = useState<DuplicateScope>(state.scopes.cleanup?.kind === "all" ? "allFolders" : "scan");
+  // The whole computer is compared together; a folder on its own.
+  const scope: DuplicateScope = state.scopes.cleanup?.kind === "all" ? "allFolders" : "scan";
   const [groups, setGroups] = useState<DuplicateGroup[] | null>(null);
   const [meta, setMeta] = useState<PageMeta | null>(null);
   const [nextCursor, setNextCursor] = useState<string>();
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const [contexts, setContexts] = useState<CopyContext[]>(["user"]);
-  const [allSizes, setAllSizes] = useState(false);
-  const [includeKept, setIncludeKept] = useState(false);
+  const [show, setShow] = useState<Show>("yours");
+  /** The group whose "keep every copy" is waiting for a yes. */
+  const [asking, setAsking] = useState<string | null>(null);
   const [keepPolicy, setKeepPolicy] = useState<KeepPolicy>("oldest");
   const [keepFolder, setKeepFolder] = useState("");
   const [appliedKeepFolder, setAppliedKeepFolder] = useState("");
@@ -93,7 +106,6 @@ function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
   const [error, setError] = useState<AppError | null>(null);
   const [revision, setRevision] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [options, setOptions] = useState(false);
   const autoChecked = useRef(new Set<string>());
   /** The question behind the list on screen: asking it again keeps the ticks. */
   const listed = useRef<object | null>(null);
@@ -104,10 +116,9 @@ function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
   const scoped = useMemo(() => ({ scanId: scan.scanId, ...(scope === "allFolders" ? { scope } : {}) }), [scan.scanId, scope]);
   const request = useMemo(() => ({
     ...scoped,
-    ...(contexts.length === 1 && contexts[0] === "user" ? {} : { contexts }),
-    ...(allSizes ? { minSizeBytes: 0 } : {}), ...(includeKept ? { includeKept: true } : {}),
+    ...SHOW[show],
     keepPolicy, ...(keepPolicy === "inFolder" && appliedKeepFolder ? { keepFolderPath: appliedKeepFolder } : {}),
-  }), [scoped, contexts, allSizes, includeKept, keepPolicy, appliedKeepFolder]);
+  }), [scoped, show, keepPolicy, appliedKeepFolder]);
 
   const followed = useRef<string | null>(null);
   const follow = useCallback((operationId: string) => {
@@ -148,13 +159,30 @@ function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
     }).catch((e: unknown) => { if (live) fail(e); });
     return () => { live = false; };
   }, [scoped, follow, fail, ping, progress]);
-  useEffect(() => { api.settingsGet().then((settings) => setAction(settings.defaultDuplicateAction)).catch(fail); }, [fail]);
+  // Settings → Scanning says where copies go. A new choice there counts here at once; one made here stays until then.
+  const inSettings = state.page === "settings";
+  const preferred = useRef<DuplicateAction | null>(null);
+  useEffect(() => {
+    if (inSettings) return;
+    api.settingsGet().then(({ defaultDuplicateAction: next }) => { if (preferred.current !== next) { preferred.current = next; setAction(next); } }).catch(fail);
+  }, [fail, inSettings]);
 
   useEffect(() => {
     let live = true;
     flow.setPlan(null);
     setError(null);
-    api.duplicatesList({ ...request, limit: 50 }).then((page) => {
+    const load = async () => {
+      if (show !== "kept") return api.duplicatesList({ ...request, limit: PAGE });
+      const found: DuplicateGroup[] = [];
+      let page = await api.duplicatesList({ ...request, limit: PAGE_MAX });
+      for (;;) {
+        found.push(...page.items.filter((group) => group.kept));
+        if (!live || !page.nextCursor || found.length >= page.keptGroupCount) return { ...page, items: found, nextCursor: undefined };
+        page = await api.duplicatesList({ ...request, limit: PAGE_MAX, cursor: page.nextCursor });
+      }
+    };
+    setAsking(null);
+    load().then((page) => {
       if (!live) return;
       const { items, nextCursor: next, ...rest } = page;
       setGroups(rest.checked ? items : null);
@@ -163,8 +191,8 @@ function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
       const again = listed.current === request;
       listed.current = request;
       setSelected((previous) => again ? carrySelection(items, previous) : initialSelection(items, {}));
-      setOpenId((open) => again && (open === null || items.some((group) => group.groupId === open)) ? open : items[0]?.groupId ?? null);
-      if (rest.checked) onCount("copies", rest.groupCount);
+      setOpenId((open) => again && (open === null || items.some((group) => group.groupId === open)) ? open : null);
+      if (rest.checked && show === "yours") onCount("copies", rest.groupCount);
       if (!rest.checked && !autoChecked.current.has(key)) {
         autoChecked.current.add(key);
         void find();
@@ -177,7 +205,7 @@ function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await api.duplicatesList({ ...request, cursor: nextCursor, limit: 50 });
+      const page = await api.duplicatesList({ ...request, cursor: nextCursor, limit: PAGE });
       setGroups((previous) => [...(previous ?? []), ...page.items]);
       setSelected((previous) => initialSelection(page.items, previous));
       setNextCursor(page.nextCursor);
@@ -189,6 +217,9 @@ function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
       await (on ? api.duplicatesKeepGroup : api.duplicatesUnkeepGroup)({ scanId: scan.scanId, groupId: group.groupId });
       setSelected((previous) => { const next = { ...previous }; for (const file of group.files) delete next[file.id]; return next; });
       setRevision((value) => value + 1);
+      const name = group.files[0]?.name ?? "this file";
+      if (on) toast(`Keeping every copy of ${name}`, "Undo", () => { void keep(group, false); });
+      else toast(`${name} is suggested again`);
     } catch (e) { fail(e); }
   };
 
@@ -202,121 +233,82 @@ function ExactCopies({ scan, shown, active, pills, onCount }: SectionProps) {
     void flow.preview((only) => api.duplicatesPreview({ ...scoped, fileIds: only ?? ids, action }));
   };
   useRemoveShortcut(preview, shown && active && !flow.open && !busy && chosen.length > 0);
-  const showContext = (context: CopyContext, on: boolean) => setContexts((previous) => ALL_CONTEXTS.filter((item) => item === "user" || (item === context ? on : previous.includes(item))));
-  const hidden = (context: CopyContext) => meta?.contextCounts.find((entry) => entry.context === context)?.groupCount ?? 0;
   const place = scope === "allFolders" ? "all folders" : scan.folderName;
-  const switches: [string, string, boolean, (on: boolean) => void][] = [
-    ["Project files", `${plural(hidden("project"), "group")}. Removing them can break a project`, contexts.includes("project"), (on) => showContext("project", on)],
-    ["Dependency files", plural(hidden("dependency"), "group"), contexts.includes("dependency"), (on) => showContext("dependency", on)],
-    ["Small files", allSizes ? "Every size is shown" : `${plural(meta?.smallGroupCount ?? 0, "group")} hidden`, allSizes, setAllSizes],
-    ["Groups you kept", includeKept ? "Shown" : `${plural(meta?.keptGroupCount ?? 0, "group")} hidden`, includeKept, setIncludeKept],
-  ];
+  const kept = meta?.keptGroupCount ?? 0;
+  const elsewhere = (meta?.contextCounts ?? []).filter((entry) => entry.context !== "user").reduce((sum, entry) => sum + entry.groupCount, 0) + (meta?.smallGroupCount ?? 0);
+  // Every copy that could go: all but one of each group.
+  const extras = show === "kept" ? 0 : list.reduce((sum, group) => sum + (fixed(group) ? 0 : group.files.length - 1), 0);
+  const viewKept = () => setShow("kept");
 
   if (!active) return null;
   if (flow.open) return <PlanScreen flow={flow} place={place} />;
   return <>
-    <p className="org-sub">{finding ? "Only files with exactly the same content count" : groups === null ? "Find files with exactly the same content" : meta && list.length ? `${fmt(meta.recoverableBytes)} you could recover from ${plural(meta.groupCount, "group")}` : "Every file is one of a kind"}</p>
+    <p className="org-sub">{show === "kept" && !finding ? "You chose to keep every copy of these files" : finding ? "Only files with exactly the same content count" : groups === null ? "Find files with exactly the same content" : meta && list.length ? `${fmt(meta.recoverableBytes)} you could recover from ${plural(meta.groupCount, "group")}` : kept ? "Nothing left to remove" : "Every file is one of a kind"}</p>
     {pills}
     <PlanStatus flow={flow} />
     {error && <div className="scn-note err" role="alert"><span>{error.message}</span><button type="button" className="btn sm" onClick={() => setRevision((value) => value + 1)}>Try Again</button></div>}
     {checkNote && !finding && <div className="scn-note err" role="alert"><span>{checkNote}</span></div>}
+    {groups !== null && !finding && <section className="org-tools" aria-label="Which copies">
+      <label className="org-pop"><select id="dup-show" aria-label="Files on show" value={show} disabled={busy} onChange={(e) => setShow(e.target.value as Show)}>
+        <option value="yours">Your files</option><option value="all">All files, projects too</option><option value="kept">{`Files you keep (${kept.toLocaleString()})`}</option></select><ChevronsUpDown size={16} aria-hidden="true" /></label>
+      {show !== "kept" && <label className="org-pop"><select id="keep-policy" aria-label="Copy to keep" value={keepPolicy} disabled={busy} onChange={(e) => { setKeepPolicy(e.target.value as KeepPolicy); setAppliedKeepFolder(""); }}>
+        {KEEP_POLICIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><ChevronsUpDown size={16} aria-hidden="true" /></label>}
+    </section>}
+    {groups !== null && !finding && show !== "kept" && keepPolicy === "inFolder" && <form className="org-filter org-keepin" onSubmit={(e) => { e.preventDefault(); setAppliedKeepFolder(keepFolder.trim()); }}>
+      <b>Folder</b><input type="text" aria-label="Folder to keep copies in" placeholder="Part of its name, like Photos" value={keepFolder} onChange={(e) => setKeepFolder(e.target.value)} /><button className="btn sm" disabled={busy || !keepFolder.trim()}>{appliedKeepFolder && appliedKeepFolder === keepFolder.trim() ? "In Use" : "Use"}</button></form>}
+    {show === "all" && !finding && list.length > 0 && <p className="scn-note warn">Copies in code projects and programs’ folders are listed too, but they always stay.</p>}
+    {!finding && extras > 0 && <PickBar label={`Select all ${plural(extras, "extra copy", "extra copies")}`} picked={chosen.length} total={extras} all={chosen.length >= extras} disabled={busy}
+      onAll={() => pick((group, id) => !fixed(group) && id !== group.suggestedKeepId)} onNone={() => pick(() => false)} />}
     <div className="org-list">
-      {options && <section className="scn-opts" aria-label="Options">
-        <label className="org-field"><b>Look in</b><span className="org-pop"><select id="dup-scope" value={scope} disabled={busy} onChange={(e) => setScope(e.target.value as DuplicateScope)}>
-          <option value="scan">{scan.folderName}</option><option value="allFolders">All folders</option></select><ChevronsUpDown size={16} aria-hidden="true" /></span></label>
-        <label className="org-field"><b>Copy to keep</b><span className="org-pop"><select id="keep-policy" value={keepPolicy} disabled={busy} onChange={(e) => { setKeepPolicy(e.target.value as KeepPolicy); setAppliedKeepFolder(""); }}>
-          {KEEP_POLICIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><ChevronsUpDown size={16} aria-hidden="true" /></span></label>
-        {keepPolicy === "inFolder" && <form className="org-field" onSubmit={(e) => { e.preventDefault(); setAppliedKeepFolder(keepFolder.trim()); }}>
-          <input type="text" aria-label="Folder to keep copies in" placeholder="Folder name, e.g. Photos" value={keepFolder} onChange={(e) => setKeepFolder(e.target.value)} /><button className="btn sm" disabled={busy || !keepFolder.trim()}>Use</button></form>}
-        <label className="org-field"><b>Extra copies go to</b><span className="org-pop"><select id="dup-action" value={action} onChange={(e) => setAction(e.target.value as DuplicateAction)}>
-          <option value="trash">{trashLabel}</option><option value="moveToReview">Review folder</option></select><ChevronsUpDown size={16} aria-hidden="true" /></span></label>
-        {switches.map(([label, about, on, set]) => <div key={label} className="org-field"><b>{label}<span>{about}</span></b>
-          <button type="button" className={cx("toggle", on && "on")} role="switch" aria-checked={on} aria-label={label} disabled={busy} onClick={() => set(!on)} /></div>)}
-      </section>}
       {finding ? <CheckLine progress={progress} where={place} onStop={() => { api.operationCancel({ operationId: finding }).catch(fail); }} />
         : !meta && !error ? <div className="scn-skeletons" role="status" aria-label="Loading duplicates">{Array.from({ length: 5 }, (_, index) => <i key={index} />)}</div>
         : groups === null ? <div className="scn-empty"><b>Not checked yet</b><p>FilePorter compares what is inside the files, not only their names.</p></div>
-        : !list.length ? <div className="scn-empty"><b>No duplicate files</b></div>
+        : !list.length ? <div className="scn-empty">{show === "kept" ? <><b>You keep no copies on purpose</b><p>Choose Keep Every Copy on a group, and it moves here.</p><button type="button" className="btn sm" onClick={() => setShow("yours")}>Back to Duplicates</button></>
+          : <><b>{kept || (show === "yours" && elsewhere) ? "No duplicates to remove" : "No duplicate files"}</b>
+            {kept > 0 && <><p>You chose to keep every copy of {plural(kept, "file")}.</p><button type="button" className="btn sm" onClick={viewKept}>{kept === 1 ? "Show It" : "Show Them"}</button></>}
+            {show === "yours" && elsewhere > 0 && <><p>{plural(elsewhere, "more group is", "more groups are")} small, or part of code projects and programs.</p><button type="button" className="btn sm" onClick={() => setShow("all")}>Show All Files</button></>}</>}</div>
         : <ul className="scn-rows">{list.map((group) => {
+          const theirs = group.context === "project" ? "part of a code project" : group.context === "dependency" ? "part of a program" : "";
           const removing = group.files.filter((file) => selected[file.id]).length;
           const caution = group.confidence === "safe" ? "" : `. ${CONFIDENCE[group.confidence].label}`;
-          return <GroupRow key={group.groupId} name={group.files[0]?.name ?? "Copies"} size={fmt(group.recoverableBytes)} each={`${fmt(group.sizeBytes)} each`}
-            about={`${plural(group.fileCount, "copy", "copies")}, ${group.kept ? "you keep them all" : removing ? `removing ${removing}` : "keeping all for now"}${caution}`}
+          return <GroupRow key={group.groupId} name={group.files[0]?.name ?? "Copies"} size={theirs ? "Stays" : fmt(group.recoverableBytes)} each={`${fmt(group.sizeBytes)} each`}
+            about={theirs ? `${plural(group.fileCount, "copy", "copies")}, ${theirs}` : `${plural(group.fileCount, "copy", "copies")}, ${group.kept ? "you keep them all" : removing ? `removing ${removing}` : "keeping all for now"}${caution}`}
             open={openId === group.groupId} onToggle={() => setOpenId(openId === group.groupId ? null : group.groupId)}>
-            <p>{group.kept ? "You chose to keep every copy" : "Untick a copy to keep it"}. {group.reason}.</p>
+            {theirs ? <p>{group.reason}. Removing one could break something, so FilePorter leaves them alone.</p> : !group.kept && <p>Ticked copies are removed. {group.reason}.</p>}
             <ul>{group.files.map((file) => {
               const on = !!selected[file.id];
               return <CopyLine key={file.id} name={file.path ? lastName(folderOf(file.path)) : file.location[file.location.length - 1] ?? scan.folderName} path={file.path}
-                about={[dayText(file.modifiedAt), file.name !== group.files[0].name && file.name, on ? "remove" : file.id === group.suggestedKeepId ? "keep, suggested" : "keep"].filter(Boolean).join(", ")}
-                checked={on} locked={!on && removing >= group.fileCount - 1} disabled={busy || group.kept} onChange={(value) => setSelected((previous) => ({ ...previous, [file.id]: value }))} />;
+                about={[dayText(file.modifiedAt), file.name !== group.files[0].name && file.name, !fixed(group) && (on ? "goes" : "stays")].filter(Boolean).join(", ")}
+                checked={on} locked={!on && removing >= group.fileCount - 1} disabled={busy} plain={fixed(group)} onChange={(value) => setSelected((previous) => ({ ...previous, [file.id]: value }))} />;
             })}</ul>
             {group.fileCount > group.files.length && <p>{(group.fileCount - group.files.length).toLocaleString()} more copies aren’t listed and stay.</p>}
-            <p><button type="button" className="btn sm" disabled={busy} onClick={() => { void keep(group, !group.kept); }}>{group.kept ? "Stop Keeping" : "Keep All Copies"}</button></p>
+            {theirs ? null : asking === group.groupId ? <div className="org-btns dup-ask" role="alertdialog" ref={intoView} aria-label={`Keep every copy of ${group.files[0]?.name}`}>
+              <span>Keep all {plural(group.fileCount, "copy", "copies")}? FilePorter won’t suggest this file again. You find it under “Files you keep”, where you can change your mind.</span>
+              <button type="button" className="btn sm pri" autoFocus disabled={busy} onClick={() => { void keep(group, true); }}>Keep Them All</button>
+              <button type="button" className="btn sm" onClick={() => setAsking(null)}>Cancel</button></div>
+              : <p><button type="button" className="btn sm" disabled={busy} onClick={() => { if (group.kept) void keep(group, false); else setAsking(group.groupId); }}>{group.kept ? "Suggest It Again" : "Keep Every Copy…"}</button></p>}
           </GroupRow>;
         })}</ul>}
       {!finding && nextCursor && <button type="button" className="btn sm org-more" disabled={loadingMore} onClick={() => { void loadMore(); }}>{loadingMore ? "Loading…" : "Show More Groups"}</button>}
     </div>
-    {!finding && <div className="org-foot"><div className="org-btns">
-      {groups === null ? <button type="button" className="btn pri" onClick={() => { void find(); }}>Check for Duplicates</button>
-        : chosen.length ? <>
-          <button type="button" className="btn pri" disabled={busy} title={fmt(chosen.reduce((sum, file) => sum + file.sizeBytes, 0))} onClick={preview}>{`Review ${chosen.length.toLocaleString()} for ${action === "trash" ? trashLabel : "a Folder"}…`}</button>
-          <button type="button" className="btn" disabled={busy} onClick={() => pick(() => false)}>Clear</button></>
-        : <button type="button" className="btn pri" disabled={busy || !list.length} onClick={() => pick((group, id) => !group.kept && id !== group.suggestedKeepId)}>Select Extra Copies</button>}
-    </div>
-    <p className="org-fact">{groups !== null && <>{checkedAt.has(key) ? `Checked ${agoText(checkedAt.get(key)!)}. ` : ""}<button type="button" className="org-link" disabled={busy} onClick={() => { void find(); }}>Check Again</button>, </>}
-      <button type="button" className="org-link" aria-expanded={options} onClick={() => setOptions(!options)}>{options ? "Hide Options" : "Options"}</button></p></div>}
+    {!finding && <div className="org-foot">
+      {groups !== null && chosen.length > 0 && <div className="org-selline"><b>{plural(chosen.length, "copy", "copies")}, {fmt(chosen.reduce((sum, file) => sum + file.sizeBytes, 0))}</b><span>{chosen.length === 1 ? "goes" : "go"} to</span>
+        <label className="org-pop"><select id="dup-action" aria-label="Where the extra copies go" value={action} onChange={(e) => setAction(e.target.value as DuplicateAction)}>
+          <option value="trash">{trashLabel}</option><option value="moveToReview">A review folder</option></select><ChevronsUpDown size={16} aria-hidden="true" /></label></div>}
+      {(groups === null || (show !== "kept" && list.length > 0)) && <div className="org-btns">
+        {groups === null ? <button type="button" className="btn pri" onClick={() => { void find(); }}>Check for Duplicates</button>
+          : <button type="button" className="btn pri" disabled={busy || !chosen.length} onClick={preview}>{chosen.length ? `Review ${plural(chosen.length, "Copy", "Copies")}…` : "Tick Copies to Remove"}</button>}
+      </div>}
+      {groups !== null && <p className="org-fact">{list.length > 0 && show !== "kept" && "One copy of each file always stays. "}{checkedAt.has(key) ? `Checked ${agoText(checkedAt.get(key)!)}. ` : ""}
+        {show !== "kept" && kept > 0 && list.length > 0 && <>{plural(kept, "file")} you keep {kept === 1 ? "isn’t" : "aren’t"} shown. <button type="button" className="org-link" onClick={viewKept}>{kept === 1 ? "Show It" : "Show Them"}</button> </>}
+        <button type="button" className="org-link" disabled={busy} title="Compares every file again" onClick={() => { void find(); }}>Check Again</button></p>}
+    </div>}
   </>;
 }
 
 /** What to say when a duplicate check ends without finishing. */
 export const checkEnded = (status: string, error?: AppError | null) =>
   status === "cancelled" ? "The check was stopped before it finished." : `The check for duplicates failed. ${error && error.code !== "E_INTERNAL" ? error.message : "Something unexpected went wrong."}`;
-
-function RegenerableFoldersSection({ scan, shown, active, pills, onCount }: SectionProps) {
-  const [data, setData] = useState<RegenerableFolders | null>(null);
-  const [error, setError] = useState<AppError | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const listed = useRef<string | null>(null);
-  const [revision, setRevision] = useState(0);
-  const reload = () => setRevision((value) => value + 1);
-  const flow = usePlanFlow(reload, reload);
-  useEffect(() => {
-    let live = true;
-    setError(null);
-    api.regenerableFoldersList({ scanId: scan.scanId }).then((value) => {
-      if (!live) return;
-      // Ticks stay on folders that are still there: this also answers after a rescan, when someone may be picking already.
-      const same = listed.current === scan.folderId;
-      listed.current = scan.folderId;
-      setData(value);
-      setSelected((previous) => new Set(same ? value.items.map((item) => item.relPath).filter((path) => previous.has(path)) : []));
-      onCount("regenerable", value.items.length);
-    }).catch((e: unknown) => { if (live) setError(toAppError(e)); });
-    return () => { live = false; };
-  }, [scan.scanId, revision]);
-  const chosen = data?.items.filter((item) => selected.has(item.relPath)) ?? [];
-  const hints = [...new Set(chosen.map((item) => item.restoreHint))];
-  const review = () => {
-    const paths = chosen.map((item) => item.relPath);
-    void flow.preview((only) => api.regenerableFoldersPreview({ scanId: scan.scanId, folderPaths: only ?? paths }));
-  };
-  useRemoveShortcut(review, shown && active && !flow.open && !flow.busy && chosen.length > 0);
-  if (!active) return null;
-  if (flow.open) return <PlanScreen flow={flow} place={scan.folderName} />;
-  return <>
-    <p className="org-sub">Folders your tools can build again</p>
-    {pills}
-    <PlanStatus flow={flow} />
-    {error && <div className="scn-note err" role="alert"><span>{error.message}</span><button type="button" className="btn sm" onClick={reload}>Try Again</button></div>}
-    <div className="org-list">{!data ? !error && <p className="org-fact" role="status">Looking for project folders…</p> : !data.items.length ? <div className="scn-empty"><b>Nothing here</b><p>No folders like node_modules or build output in {scan.folderName}.</p></div>
-      : <ul className="scn-rows">{data.items.map((item) => <li key={item.relPath} className="scn-row"><div className="scn-line">
-        <Tick checked={selected.has(item.relPath)} label={`Select ${item.name} in ${item.projectName}`} disabled={flow.busy} onChange={(on) => setSelected((previous) => { const next = new Set(previous); if (on) next.add(item.relPath); else next.delete(item.relPath); return next; })} />
-        <span className="org-row-text"><b title={item.path}>{item.name}</b><span>{item.projectName}, rebuild with {item.restoreHint}</span></span>
-        <span className="org-figs"><b>{fmt(item.sizeBytes)}</b><span>{plural(item.fileCount, "file")}</span></span></div></li>)}</ul>}</div>
-    <div className="org-foot"><div className="org-btns"><button type="button" className="btn pri" disabled={flow.busy || !chosen.length} onClick={review}>{chosen.length ? `Review ${chosen.length} for Removal…` : "Review for Removal"}</button></div>
-      <p className="org-fact">{hints.length ? `Run ${hints.join(" or ")} before you use ${chosen.length === 1 ? "this project" : "these projects"} again.` : "Each row shows how to get the folder back."}</p></div>
-  </>;
-}
 
 function IdenticalFoldersSection({ scan, shown, active, pills, onCount }: SectionProps) {
   const [sets, setSets] = useState<FolderDuplicateSet[] | null>(null);
@@ -331,7 +323,8 @@ function IdenticalFoldersSection({ scan, shown, active, pills, onCount }: Sectio
   const flow = usePlanFlow(reload, reload);
   const pathsOf = (set: FolderDuplicateSet) => set.folders.map((folder) => folder.relPath);
   const keyOf = (set: FolderDuplicateSet) => pathsOf(set).join("\n");
-  const removals = (set: FolderDuplicateSet) => choices[keyOf(set)] ?? pathsOf(set).filter((path) => path !== set.suggestedKeepRelPath);
+  const suggested = (set: FolderDuplicateSet) => pathsOf(set).filter((path) => path !== set.suggestedKeepRelPath);
+  const removals = (set: FolderDuplicateSet) => choices[keyOf(set)] ?? suggested(set);
   useEffect(() => { setChoices({}); }, [scan.folderId]);
   // Found from the file check, so look again when this opens after one.
   useEffect(() => {
@@ -343,7 +336,7 @@ function IdenticalFoldersSection({ scan, shown, active, pills, onCount }: Sectio
       setSets(items);
       setMeta(rest);
       setNextCursor(next);
-      setOpenId((open) => items.some((set) => set.setId === open) ? open : items[0]?.setId ?? null);
+      setOpenId((open) => items.some((set) => set.setId === open) ? open : null);
       if (rest.checked) onCount("folders", rest.setCount);
     }).catch((e: unknown) => { if (live) setError(toAppError(e)); });
     return () => { live = false; };
@@ -356,6 +349,7 @@ function IdenticalFoldersSection({ scan, shown, active, pills, onCount }: Sectio
     } catch (e) { setError(toAppError(e)); }
   };
   const chosen = (sets ?? []).flatMap(removals);
+  const extras = (sets ?? []).reduce((sum, set) => sum + set.folders.length - 1, 0);
   const review = () => { void flow.preview((only) => api.folderDuplicatesPreview({ scanId: scan.scanId, folderPaths: only ?? chosen })); };
   useRemoveShortcut(review, shown && active && !flow.open && !flow.busy && chosen.length > 0);
   if (!active) return null;
@@ -365,6 +359,9 @@ function IdenticalFoldersSection({ scan, shown, active, pills, onCount }: Sectio
     {pills}
     <PlanStatus flow={flow} />
     {error && <div className="scn-note err" role="alert"><span>{error.message}</span><button type="button" className="btn sm" onClick={reload}>Try Again</button></div>}
+    {extras > 0 && <PickBar label={`Select all ${plural(extras, "extra folder")}`} picked={chosen.length} total={extras} all={chosen.length >= extras} disabled={flow.busy}
+      onAll={() => setChoices((previous) => ({ ...previous, ...Object.fromEntries((sets ?? []).map((set) => [keyOf(set), suggested(set)])) }))}
+      onNone={() => setChoices((previous) => ({ ...previous, ...Object.fromEntries((sets ?? []).map((set) => [keyOf(set), []])) }))} />}
     <div className="org-list">{!meta ? !error && <p className="org-fact" role="status">Looking for identical folders…</p>
       : !meta.checked ? <div className="scn-empty"><b>Not checked yet</b><p>Check for duplicates under Files first. Identical folders are found from it.</p></div>
       : !sets?.length ? <div className="scn-empty"><b>No identical folders</b></div>
@@ -373,10 +370,10 @@ function IdenticalFoldersSection({ scan, shown, active, pills, onCount }: Sectio
         return <GroupRow key={set.setId} name={set.folders[0]?.name ?? "Folder"} size={fmt(set.recoverableBytes)} each={`${fmt(set.sizeBytes)} each`}
           about={`${plural(set.folders.length, "copy", "copies")}, ${plural(set.fileCount, "file")} each, ${removing ? `removing ${removing}` : "keeping all for now"}`}
           open={openId === set.setId} onToggle={() => setOpenId(openId === set.setId ? null : set.setId)}>
-          <p>Untick a copy to keep it</p>
+          <p>Ticked copies are removed.</p>
           <ul>{set.folders.map((folder) => {
             const on = going.includes(folder.relPath);
-            return <CopyLine key={folder.relPath} name={folder.relPath} path={folder.relPath} about={`${folder.context === "user" ? "" : `${CONTEXT_LABELS[folder.context]}, `}${on ? "remove" : folder.relPath === set.suggestedKeepRelPath ? "keep, suggested" : "keep"}`}
+            return <CopyLine key={folder.relPath} name={folder.relPath} path={folder.relPath} about={`${folder.context === "user" ? "" : `${CONTEXT_LABELS[folder.context]}, `}${on ? "goes" : "stays"}`}
               checked={on} locked={!on && removing >= set.folders.length - 1} disabled={flow.busy}
               onChange={(value) => setChoices((previous) => ({ ...previous, [keyOf(set)]: value ? [...going, folder.relPath] : going.filter((path) => path !== folder.relPath) }))} />;
           })}</ul>
@@ -385,8 +382,7 @@ function IdenticalFoldersSection({ scan, shown, active, pills, onCount }: Sectio
       {nextCursor && <button type="button" className="btn sm org-more" onClick={() => { void loadMore(); }}>Show More Folders</button>}</div>
     <div className="org-foot"><div className="org-btns">
       <button type="button" className="btn pri" disabled={flow.busy || !chosen.length} onClick={review}>
-        {chosen.length ? `Review ${chosen.length} for Removal…` : "Review for Removal"}</button>
-      {chosen.length > 0 && <button type="button" className="btn" onClick={() => setChoices((previous) => ({ ...previous, ...Object.fromEntries((sets ?? []).map((set) => [keyOf(set), []])) }))}>Clear</button>}</div>
+        {chosen.length ? `Review ${plural(chosen.length, "Folder")}…` : "Tick Folders to Remove"}</button></div>
       <p className="org-fact">One copy of each folder stays.</p></div>
   </>;
 }
@@ -405,7 +401,6 @@ export function LiveDuplicates({ shown }: { shown: boolean }) {
   const shared = { scan, shown, pills, onCount: count };
   return <div className="dup-page">
     <ExactCopies {...shared} active={section === "copies"} />
-    {has("regenerable_folders_list") && <RegenerableFoldersSection {...shared} active={section === "regenerable"} />}
     {has("folder_duplicates_list") && <IdenticalFoldersSection {...shared} active={section === "folders"} />}
   </div>;
 }

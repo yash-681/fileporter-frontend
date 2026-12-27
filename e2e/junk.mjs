@@ -267,6 +267,8 @@ await check("P-07", "Reminder is off by default; turning it on sends junk_nudge_
   expect((await toggle.getAttribute("aria-checked")) === "false", "on by default");
   await resetCalls(page);
   await toggle.click();
+  expect(!(await calls(page)).some((c) => c.cmd === "junk_nudge_set"), "sent before Save");
+  await page.getByRole("button", { name: "Save Changes" }).click();
   await page.waitForTimeout(300);
   const [set] = (await calls(page)).filter((c) => c.cmd === "junk_nudge_set");
   expect(set?.req.enabled === true && (await toggle.getAttribute("aria-checked")) === "true", "not turned on");
@@ -438,8 +440,9 @@ const NUDGE_DUE = { entries: 22, staleCount: 0, ttlDays: 7, safeReclaimableBytes
 await check("K-09", "R-081: a plan with protected items left out says how many, and the link opens the protected list", () => use("/?page=scan", { overrides: { cleanup_preview: { skippedUserProtected: 4 } }, respond: plus(...NEW) }, async (page) => {
   await chooseEntireComputer(page);
   await page.waitForTimeout(1000);
-  await page.getByRole("checkbox").nth(1).check();
-  await page.getByRole("button", { name: /^Preview…/ }).click();
+  await page.locator(".scn-row input").first().click();
+  await page.getByRole("region", { name: "Selected files" }).locator("select").selectOption("trash");
+  await page.getByRole("button", { name: "Move to Trash…" }).click();
   await page.getByText(/4 items skipped because you protected them/).first().waitFor();
   await page.getByRole("button", { name: "Open protected list" }).first().click();
   await page.getByText("Protected files and folders").first().waitFor();
@@ -449,8 +452,9 @@ await check("K-09", "R-081: a plan with protected items left out says how many, 
 await check("K-10", "R-081: no 'skipped' line when nothing was left out", () => use("/?page=scan", { overrides: { cleanup_preview: { skippedUserProtected: 0 } } }, async (page) => {
   await chooseEntireComputer(page);
   await page.waitForTimeout(1000);
-  await page.getByRole("checkbox").nth(1).check();
-  await page.getByRole("button", { name: /^Preview…/ }).click();
+  await page.locator(".scn-row input").first().click();
+  await page.getByRole("region", { name: "Selected files" }).locator("select").selectOption("trash");
+  await page.getByRole("button", { name: "Move to Trash…" }).click();
   await page.getByText(/Nothing has changed yet/).first().waitFor();
   expect(!(await page.getByText(/skipped because you protected/).count()), "the line shows with a zero count");
 }));
@@ -487,14 +491,15 @@ await check("K-13", "R-084: each leftover reason gets a tag; a library cache loo
   return "tags shown";
 }));
 
-await check("K-14", "R-086: while a refresh runs there is a Cancel link; it calls junk_cancel and a cancelled refresh shows no error", () => use("/?page=overview", { overrides: withJunk(), respond: `async (cmd) => {
+await check("K-14", "R-086: while a new scan is counted there is a way to stop measuring; it calls junk_cancel and a cancelled refresh shows no error", () => use("/?page=overview", { overrides: withJunk(), respond: `async (cmd) => {
   if (cmd === "junk_index_refresh") { await new Promise((resolve) => { window.__REFRESH_RELEASE__ = resolve; }); throw { code: "E_CANCELLED", message: "Cancelled.", retryable: false }; }
   if (cmd === "junk_cancel") { window.__REFRESH_RELEASE__?.(); return { stoppedJobs: 1 }; }
 }` }, async (page, errors) => {
   await chooseEntireComputer(page);
   await page.getByRole("button", { name: /Scan again/ }).first().click();
-  await page.getByText("Updating…").first().waitFor();
-  await page.getByRole("button", { name: /^Cancel$/ }).click();
+  await page.getByText("Adding everything up").waitFor();
+  // Offered once it takes long.
+  await page.getByRole("button", { name: "Go On Without Them" }).click({ timeout: 25000 });
   await page.waitForTimeout(800);
   expect((await junkCalls(page, "junk_cancel")).length === 1, "junk_cancel was not called once");
   const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
@@ -644,8 +649,9 @@ await check("L-01", "Loading: history shows 'Loading history…' while the list 
 await check("L-02", "Loading: a plan preview that takes time says 'Preparing the preview… Nothing has changed yet' and the line goes when the preview opens", () => use("/?page=scan", { respond: held("cleanup_preview") }, async (page) => {
   await chooseEntireComputer(page);
   await page.waitForTimeout(1000);
-  await page.getByRole("checkbox").nth(1).check();
-  await page.getByRole("button", { name: /^Preview…/ }).click();
+  await page.locator(".scn-row input").first().click();
+  await page.getByRole("region", { name: "Selected files" }).locator("select").selectOption("trash");
+  await page.getByRole("button", { name: "Move to Trash…" }).click();
   await page.getByRole("status").filter({ hasText: "Preparing the preview… Nothing has changed yet" }).waitFor({ timeout: 5000 });
   await release(page);
   await page.getByRole("status").filter({ hasText: "Preparing the preview… Nothing has changed yet" }).waitFor({ state: "detached", timeout: 5000 });
@@ -792,7 +798,7 @@ await check("N-04", "Bug 8: protected and online-only files are named as such, n
   expect(!(await dialog.getByText(/changed or moved since the scan/).count()), "a protected file is called changed");
 }));
 
-await check("N-05", "Bug 11: cancelling “Updating…” keeps the junk that was already found", () => use("/?page=overview", { overrides: withJunk({ folders_list: [TWO[0]] }), respond: `async (cmd) => {
+await check("N-05", "Bug 11: going on without the app caches keeps the junk that was already found", () => use("/?page=overview", { overrides: withJunk({ folders_list: [TWO[0]] }), respond: `async (cmd) => {
   if (cmd === "junk_index_refresh") { await new Promise((resolve) => { window.__REFRESH_RELEASE__ = resolve; }); throw { code: "E_CANCELLED", message: "Cancelled.", retryable: false }; }
   if (cmd === "junk_cancel") { window.__REFRESH_RELEASE__?.(); return { stoppedJobs: 1 }; }
 }` }, async (page) => {
@@ -800,8 +806,9 @@ await check("N-05", "Bug 11: cancelling “Updating…” keeps the junk that wa
   await page.locator(".fp-total").waitFor();
   const before = await total();
   await page.getByRole("button", { name: /Scan again/ }).first().click();
-  await page.getByRole("button", { name: /^Cancel$/ }).click();
-  await page.waitForTimeout(800);
+  // Offered once the caches have taken 20 seconds.
+  await page.getByRole("button", { name: "Go On Without Them" }).click({ timeout: 25_000 });
+  await page.locator(".fp-total").waitFor();
   expect(await total() === before, `total went from ${before} to ${await total()}`);
   return `${before} before and after`;
 }));

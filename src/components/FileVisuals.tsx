@@ -14,6 +14,7 @@ function subscribe(listener: () => void) {
   const onStorage = (event: StorageEvent) => {
     if (event.key === FILE_VIEW_KEY || event.key === null) {
       currentSize = loadFileViewSize();
+      showSize(currentSize);
       listener();
     }
   };
@@ -21,9 +22,12 @@ function subscribe(listener: () => void) {
   window.addEventListener("storage", onStorage);
   return () => { listeners.delete(listener); window.removeEventListener("storage", onStorage); };
 }
+/** The lists read the size from here, so it counts everywhere at once. */
+const showSize = (size: FileViewSize) => { document.documentElement.dataset.view = size; };
+showSize(loadFileViewSize());
 export function useFileViewSize(): [FileViewSize, (size: FileViewSize) => void] {
   const size = useSyncExternalStore(subscribe, () => currentSize ?? loadFileViewSize(), () => "medium" as const);
-  return [size, (next) => { currentSize = next; saveFileViewSize(next); listeners.forEach((listener) => listener()); }];
+  return [size, (next) => { currentSize = next; saveFileViewSize(next); showSize(next); listeners.forEach((listener) => listener()); }];
 }
 
 export function FileViewSelector({ size, onChange }: { size: FileViewSize; onChange: (size: FileViewSize) => void }) {

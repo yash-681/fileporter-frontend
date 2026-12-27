@@ -76,6 +76,8 @@ import type { TransferItemRef } from "@bindings/TransferItemRef";
 import type { TransferItemsRequest } from "@bindings/TransferItemsRequest";
 import type { UndoRequest } from "@bindings/UndoRequest";
 import type { DuplicatesCheckStatus } from "@bindings/DuplicatesCheckStatus";
+import type { LicenceActivateRequest } from "@bindings/LicenceActivateRequest";
+import type { LicenceStatus } from "@bindings/LicenceStatus";
 import type { UpdateInfo } from "@bindings/UpdateInfo";
 import type { VolumeStorageSummary } from "@bindings/VolumeStorageSummary";
 import type { SpaceInsightsSummary } from "@bindings/SpaceInsightsSummary";
@@ -212,6 +214,11 @@ export const api = {
   transferResume: (req: TransferRef) => call<null>("transfer_resume", req),
   transferItems: (req: TransferItemsRequest) => call<Page<TransferItem>>("transfer_items", req),
   transferItemThumbnail: (req: TransferItemRef) => call<string | null>("transfer_item_thumbnail", req),
+  licenceStatus: () => call<LicenceStatus>("licence_status"),
+  licenceActivate: (req: LicenceActivateRequest) => call<LicenceStatus>("licence_activate", req),
+  licenceRemove: () => call<LicenceStatus>("licence_remove"),
+  /** Opens the pricing page in the browser. */
+  licenceBuy: () => call<null>("licence_buy"),
   appUpdateCheck: () => call<UpdateInfo | null>("app_update_check"),
   /** Lets macOS ask about the Keychain now; sharing commands wait until this was called. */
   sharingBegin: () => call<null>("sharing_begin"),

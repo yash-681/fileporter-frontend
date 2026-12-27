@@ -1,4 +1,5 @@
-// The first start: opens the saved data, gets access to the user's files, waits for sharing and starts the first scan.
+// The first start: says hello, and once the user goes on opens the saved data, gets access to their files and waits for
+// sharing. It never scans: Clean then offers the first scan, and it starts when the user presses that button.
 // After an update on a Mac the same screen asks again for what macOS has forgotten.
 // Module state, so it runs once however often the screen mounts. Every step shown is a real one, and none can get
 // stuck: whatever macOS or the user refuses is marked as skipped and the next step goes on.
@@ -10,15 +11,16 @@ import type { PingResponse } from "@bindings/PingResponse";
 import type { StartupStatus } from "@bindings/StartupStatus";
 import { feedBrain } from "../../brain/feed";
 import { api } from "../../backend/api";
-import { isDesktop, toAppError } from "../../backend/call";
+import { isDesktop } from "../../backend/call";
 import { hasCommand } from "../../backend/features";
-import { scanHome } from "../clean/scanHome";
 
-export type SetupStep = "data" | "access" | "sharing" | "scan";
-const STEPS: Record<Setup["why"], SetupStep[]> = { first: ["data", "access", "sharing", "scan"], update: ["access", "sharing"] };
+export type SetupStep = "data" | "access" | "sharing";
+const STEPS: Record<Setup["why"], SetupStep[]> = { first: ["data", "access", "sharing"], update: ["access", "sharing"] };
 
 export interface Setup {
   active: boolean;
+  /** The hello of a new installation is on screen; nothing has been asked for yet. */
+  welcome: boolean;
   /** A new installation, or a new version that macOS takes for another app. */
   why: "first" | "update";
   steps: SetupStep[];
@@ -31,6 +33,10 @@ export interface Setup {
 }
 
 const KEY = "fileporter.setup.v1";
+/** Set once the user left the hello, so the restart in the middle of setup doesn't bring it back. */
+const WELCOMED = "fileporter.welcomed";
+/** The name typed before the hello, until it is saved as this computer's name. */
+const NAME = "fileporter.name";
 /** The version that last got through its start. */
 const VERSION = "fileporter.version";
 /** Set once the user chose to go on without Full Disk Access: an update doesn't bring it up again. */
@@ -45,9 +51,11 @@ const QUIET = 1500;
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode or full: asked again next time */ } };
+const forget = (key: string) => { try { localStorage.removeItem(key); } catch { /* nothing was kept */ } };
 const finished = () => { try { return localStorage.getItem(KEY) === "done"; } catch { return true; } };
 
-let snap: Setup = { active: isDesktop() && !finished(), why: "first", steps: STEPS.first, at: "data", ended: {}, asking: null, opened: false };
+const fresh = isDesktop() && !finished();
+let snap: Setup = { active: fresh, welcome: fresh && read(WELCOMED) === null, why: "first", steps: STEPS.first, at: "data", ended: {}, asking: null, opened: false };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<Setup>) => { snap = { ...snap, ...patch }; listeners.forEach((listener) => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -58,9 +66,25 @@ const status = (): Promise<StartupStatus | null> => api.startupStatus().catch(()
 /** Lets the backend ask for the Keychain. Older ones do that by themselves. */
 const beginSharing = (ping: PingResponse) => hasCommand(ping, "sharing_begin") ? api.sharingBegin().catch(() => null) : Promise.resolve(null);
 
+/** What the user typed as their name before a restart in the middle of the hello. */
+export const typedName = () => read(NAME) ?? "";
+/** The answer to "What should we call you?"; empty when it was skipped. It is saved once the backend is ready. */
+export const keepName = (name: string) => { if (name) write(NAME, name); else forget(NAME); };
+/** Gives this computer the user's name. If that fails the next start tries again, and Settings can change it any time. */
+async function saveName() {
+  const deviceName = read(NAME);
+  if (!deviceName) return;
+  try { await api.settingsSet({ deviceName }); forget(NAME); }
+  catch (e) { console.error("Could not save the name of this computer.", e); }
+}
+
+/** "Get Started" on the hello. */
+export function leaveWelcome() { write(WELCOMED, "1"); set({ welcome: false }); }
+
 /** Called once, before the app uses the backend. Returns the new version when this is its first start after an update. */
 export function prepareStart(ping: PingResponse): string | null {
   if (snap.active) return null;
+  void saveName();
   const updated = read(VERSION) !== ping.appVersion;
   // Until FilePorter is signed with an Apple Developer ID, macOS forgets its access with every version.
   if (updated && ping.os === "macos" && hasCommand(ping, "sharing_begin")) {
@@ -115,7 +139,7 @@ async function access(ping: PingResponse) {
     if (now?.fullDiskAccess === "restricted") { asked = true; set({ asking: "fullDisk" }); }
     // Already on, or an older backend that can't restart: go on.
     else if (!asked || !hasCommand(ping, "app_restart")) return true;
-    // Just switched on: macOS now asks to quit and reopen FilePorter. A scan started here would be cut off by that.
+    // Just switched on: macOS now asks to quit and reopen FilePorter. Anything started here would be cut off by that.
     else if (now) set({ asking: "restart" });
     await sleep(POLL);
   }
@@ -126,17 +150,17 @@ async function access(ping: PingResponse) {
 }
 
 let started = false;
-/** Called once the backend answers. `onProblem` gets the reason when the first scan can't start. */
-export async function beginSetup(ping: PingResponse, onProblem: (message: string) => void) {
+/** Called once the backend answers and the hello is over. */
+export async function beginSetup(ping: PingResponse) {
   if (started || !snap.active) return;
   started = true;
   // An older backend can't say how far it is: open the app as before.
   if (!["startup_status", "computer_access_grant", "computer_access_status"].every((command) => hasCommand(ping, command))) return finish(ping, false);
   const work: Record<SetupStep, () => Promise<boolean>> = {
-    data: async () => true,
+    // Before sharing starts, so other computers only ever see the chosen name.
+    data: async () => { await saveName(); return true; },
     access: () => access(ping),
     sharing: () => sharing(ping),
-    scan: async () => { try { await scanHome(ping); return true; } catch (e) { onProblem(toAppError(e).message); return false; } },
   };
   for (const at of snap.steps) await step(at, work[at]);
   finish(ping);

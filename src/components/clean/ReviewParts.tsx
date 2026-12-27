@@ -38,7 +38,7 @@ export function CategoryRow({ category, selection, open, onToggle, onSelect, onD
   const [query, setQuery] = useState("");
   const chosen = category.items.filter((item) => selection.has(item.key));
   const all = category.items.length > 0 && chosen.length === category.items.length;
-  const total = bytesOf(category.items) + category.more.bytes;
+  const total = bytesOf(category.items);
   const listId = `review-items-${category.id}`;
   const needle = query.trim().toLowerCase();
   const hits = needle ? category.items.filter((item) => `${item.name} ${item.folder}`.toLowerCase().includes(needle)) : category.items;
@@ -61,7 +61,7 @@ export function CategoryRow({ category, selection, open, onToggle, onSelect, onD
         </span>
         <span className="review-cat-fig">
           <span className="review-cat-size">{size(total)}</span>
-          <span className="review-cat-count">{partial ? `${size(bytesOf(chosen))} ticked` : plural(category.items.length + category.more.count, "item")}</span>
+          <span className="review-cat-count">{partial ? `${size(bytesOf(chosen))} ticked` : plural(category.items.length, "item")}</span>
         </span>
         <span className="fp-arrow" aria-hidden="true">›</span>
         <span className="sr">Show files</span>
@@ -74,7 +74,7 @@ export function CategoryRow({ category, selection, open, onToggle, onSelect, onD
         {needle && hits.length === 0 && <p className="review-more-note">No matches.</p>}
         {shown < hits.length && <button type="button" className="btn sm review-more" onClick={() => setShown((value) => value + PAGE)}>
           Show {Math.min(PAGE, hits.length - shown)} More of {(hits.length - shown).toLocaleString()}</button>}
-        {category.more.count > 0 && <p className="review-more-note">{plural(category.more.count, "more item")} ({size(category.more.bytes)}) {category.more.count === 1 ? "isn’t" : "aren’t"} listed here. Clean these first, then scan again to see the rest.</p>}
+        {category.more.count > 0 && <p className="review-more-note">{plural(category.more.count, "more file")} {category.more.count === 1 ? "isn’t" : "aren’t"} listed or counted here, the biggest come first. Clean these, then scan again to see the rest.</p>}
         <p className="review-hint"><span className="review-dot proof" aria-hidden="true" /> A filled dot means FilePorter found proof, such as an identical copy. A hollow dot is only a hint, so you decide. Nothing changes until you confirm.</p>
       </div>
     </>}

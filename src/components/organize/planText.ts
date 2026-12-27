@@ -28,7 +28,8 @@ export function planWords(plan: Plan, trashLabel: string) {
 /** The question at the top of a preview. */
 export function planQuestion(plan: Plan, count: number, trashLabel: string): string {
   const { verb, tail } = planWords(plan, trashLabel);
-  const where = plan.kind === "categorize" ? " into folders" : plan.kind !== "rule" && planAction(plan) === "move" ? " to a review folder" : "";
+  const folders = plan.kind === "categorize" ? new Set(plan.actions.map((action) => lastName(folderOf(action.to ?? "")))) : null;
+  const where = folders ? (folders.size === 1 ? ` to ${[...folders][0]}` : " into folders") : plan.kind !== "rule" && planAction(plan) === "move" ? " to a review folder" : "";
   return `${verb} ${things(plan, count)}${tail}${where}?`;
 }
 

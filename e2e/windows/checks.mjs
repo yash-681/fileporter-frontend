@@ -33,7 +33,7 @@ async function openCleanup(page, ...names) {
 const go2 = async (page) => { const main = page.locator(".review-confirm-btn"); await main.click(); await page.getByText("Are you sure?").waitFor(); await main.click(); await page.locator(".is-result").waitFor(); };
 
 const HOME = { id: "fld-home", displayName: "alex", path: "C:\\Users\\alex", grantedAt: "2026-12-26T09:30:00Z", available: true };
-check("W-01", "First start: setup runs by itself, asks for no Mac permission and scans the user's folder", () => use("/?page=overview", {
+check("W-01", "First start: asks the name, sets up without any Mac permission, and scans the user's folder only when told to", () => use("/?page=overview", {
   setup: true, wait: 0, overrides: { folders_list: [], scans_latest: { $all: 1 } },
   respond: `(cmd, req, W) => { const home = ${JSON.stringify(HOME)};
     if (cmd === "folders_list") return W.home ? [home] : [];
@@ -41,6 +41,14 @@ check("W-01", "First start: setup runs by itself, asks for no Mac permission and
     if (cmd === "computer_access_grant") { W.home = true; return { results: [{ id: "home", outcome: "granted", folder: home }] }; }
     if (cmd === "files_scan") return { operationId: "op-home" }; }`,
 }, async (page) => {
+  await page.getByLabel("What should we call you?").fill("Alex");
+  await page.keyboard.press("Enter");
+  await button(page, "Get Started").click();
+  const first = button(page, "Start Your First Scan");
+  await first.waitFor({ timeout: 12000 });
+  expect((await reqs(page, "settings_set")).some((r) => r.deviceName === "Alex"), "the name wasn't saved");
+  expect(!(await reqs(page, "files_scan")).length, "a scan started by itself");
+  await first.click();
   await page.waitForFunction(() => window.__WIN__.calls.some((c) => c.cmd === "files_scan"), null, { timeout: 12000 });
   await silent(page, /Full Disk Access|System Settings|Keychain|macOS/);
   expect((await reqs(page, "files_scan"))[0].folderId === "fld-home", "another folder was scanned");

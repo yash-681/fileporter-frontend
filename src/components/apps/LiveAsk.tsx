@@ -8,6 +8,7 @@ import type { SampleApp } from "../../data/apps";
 import { useApp } from "../../state/AppContext";
 import type { Platform } from "../../types";
 import { loadApps, previewApps, removeLive, undoLive } from "./liveApps";
+import { withLicence } from "../../backend/licence";
 import { startRemoval } from "./removal";
 import { AskScreen, type RemoveCheck } from "./screens";
 
@@ -63,5 +64,5 @@ export function LiveAsk({ apps, chk, plat, onBack, onStarted }: {
     onStarted();
   };
 
-  return <AskScreen apps={apps} chk={chk} plat={plat} check={check} handling={handling} onHandling={setHandling} onConfirm={confirm} onBack={onBack} />;
+  return <AskScreen apps={apps} chk={chk} plat={plat} check={check} handling={handling} onHandling={setHandling} onConfirm={() => withLicence(check.bytes, confirm)} onBack={onBack} />;
 }

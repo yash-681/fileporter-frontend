@@ -8,6 +8,8 @@ import { AppIcon, Check, lastUsedText, removesApp, removesOf } from "./parts";
 interface Props {
   app: SampleApp;
   selected: boolean;
+  /** The list is sorted by use: say so when the system keeps no date for an app. Otherwise the line stays away. */
+  byUse?: boolean;
   open: boolean;
   chk: Record<string, boolean>;
   onToggleOpen: (app: SampleApp) => void;
@@ -16,7 +18,7 @@ interface Props {
 }
 
 /** Ticking one app must not draw every other row again. */
-export const AppRow = memo(function AppRow({ app, selected, open, chk, onToggleOpen, onToggleSelect, onToggleFile }: Props) {
+export const AppRow = memo(function AppRow({ app, selected, byUse, open, chk, onToggleOpen, onToggleSelect, onToggleFile }: Props) {
   const filesId = `apps-files-${app.id}`;
   const removes = sum(removesOf(app, chk));
   return (
@@ -27,11 +29,11 @@ export const AppRow = memo(function AppRow({ app, selected, open, chk, onToggleO
           <AppIcon name={app.name} color={app.color} icon={app.icon} />
           <span className="apps-row-text">
             <b>{app.name}</b>
-            <span className={cx(app.running && "apps-open-now")}>
+            {(app.running || selected || byUse || app.usedDaysAgo !== null) && <span className={cx(app.running && "apps-open-now")}>
               {app.running ? "Open now, quit it first"
                 : selected ? <>Removes {fmt(removes)}{!removesApp(app, chk) && ", the app stays"}</>
-                : <>{app.version}, {lastUsedText(app.usedDaysAgo)}</>}
-            </span>
+                : lastUsedText(app.usedDaysAgo)}
+            </span>}
           </span>
           <b className="apps-row-sum">{fmt(app.size)}</b>
           <span className="apps-chev" aria-hidden="true">{open ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</span>
@@ -40,7 +42,7 @@ export const AppRow = memo(function AppRow({ app, selected, open, chk, onToggleO
       </div>
       {open && (
         <div className="apps-files" id={filesId}>
-          <p className="apps-files-label">Files that would be removed</p>
+          <p className="apps-files-label">Version {app.version}. Files that would be removed</p>
           <ul>
             {app.files.map((f) => (
               <li key={f.key} className={cx("apps-file", selected && !chk[f.key] && "off", !f.ready && "review")}>

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Clicks through the real desktop app: the real interface on the real backend, in a throwaway home folder.
 //
-//   node e2e/desktop/run.mjs --app <build> [--out <new folder>] [--no-peer | --setup | --update] [--only name,name] [--port 47911]
+//   node e2e/desktop/run.mjs --app <build> [--out <new folder>] [--no-peer | --setup | --update | --licence] [--peer-app <another build>] [--only name,name] [--port 47911]
 //
 // <build> comes from the backend: cargo build -p fileporter --features e2e,custom-protocol (after `npm run build` here).
 // Home, app data, Trash and received files are all folders inside <out>, so no real file is ever touched. After every
 // step that changes files this script looks at the disk itself, instead of trusting what the screen says.
 import { spawn } from "node:child_process";
+import http from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,7 +21,12 @@ const app = path.resolve(opt("app", ""));
 const out = path.resolve(opt("out", path.join(fs.realpathSync(os.tmpdir()), `fileporter-desktop-${Date.now()}`)));
 const setup = args.includes("--setup"); // only the first start of a new installation
 const update = args.includes("--update"); // only the update to the newest release, up to installing it (needs the internet)
-const peerOn = !setup && !update && !args.includes("--no-peer"), only = opt("only", "");
+const licence = args.includes("--licence"); // the free plan, a key, and taking it off, against a pretend Dodo on this computer
+// The same steps against Dodo's own test mode: FILEPORTER_TEST_KEY=<key of a pretend purchase> run.mjs --licence --dodo <product id>. Uses one of the key's places, then frees it.
+const product = opt("dodo", ""), key = product ? process.env.FILEPORTER_TEST_KEY ?? "" : "TEST-KEY-7Q2M";
+if (!key) { console.error("Set FILEPORTER_TEST_KEY to a key from Dodo's test mode."); process.exit(2); }
+const peerOn = !setup && !update && !licence && !args.includes("--no-peer"), only = opt("only", "");
+const peerApp = path.resolve(opt("peer-app", app)); // an older build as the other computer: do both versions understand each other?
 const limit = Number(opt("timeout", "420")) * 1000;
 const port = Number(opt("port", "47911")); // uses this one and the next two; give each run its own to run several at once
 if (!opt("app") || !fs.existsSync(app)) { console.error("Usage: run.mjs --app <build with the e2e feature> [--out <new folder>]"); process.exit(2); }
@@ -72,6 +78,10 @@ put("Downloads/webapp/package.json", '{ "name": "webapp" }\n', 40);
 put("Downloads/webapp/index.js", "console.log('hi');\n", 40);
 put("Downloads/webapp/node_modules/lib/package.json", '{ "name": "lib" }\n', 40);
 put("Downloads/webapp/node_modules/lib/index.js", `module.exports = ${"1 + ".repeat(60_000)}1;\n`, 40);
+// The oldest copies of all sit in a code project: they must never go, and never be the copy that is relied on either.
+put("Downloads/webapp/public/setup.bin", installer, 400);
+put("Downloads/webapp/public/holiday.png", photo, 400);
+put("Downloads/webapp/node_modules/lib/holiday.png", photo, 400);
 put("Documents/Private/diary.txt", "Keep out\n");
 put("Library/Caches/com.example.notes/cache.db", randomBytes(2_000_000), 12);
 put("Library/Caches/com.example.player/covers.bin", randomBytes(1_000_000), 20);
@@ -136,6 +146,7 @@ const inTrash = (snap, rels) => { const hashes = new Set(Object.values(snap.tras
 const copies = (s) => { const left = gone(start.home, s.home), stay = new Set(Object.values(s.home)); return [left.length > 0 && left.every((rel) => stay.has(start.home[rel])) && !inTrash(s, left).length && !gone(s.home, start.home).length, `${left.length} copies in the Trash, one of each stays`]; };
 /** What each step must have done to the files. */
 const EXPECT = {
+  "still-locked": (s) => { const off = differ(start.home, s.home); return [!off.length, off.length ? off.slice(0, 6).join("; ") : "nothing was deleted"]; },
   "clean": copies,
   "dup-files": copies,
   "dup-folder": (s) => { const left = gone(start.home, s.home), dirs = new Set(left.map((rel) => path.dirname(rel))); return [left.length === 2 && dirs.size === 1 && /^Downloads\/Trip( copy)?$/.test([...dirs][0]) && copies(s)[0], `${[...dirs].join()} is in the Trash, the other copy stays`]; },
@@ -148,6 +159,7 @@ const EXPECT = {
   "junk-leftovers": (s) => { const left = gone(start.home, s.home); return [left.length > 0 && left.every((rel) => /^Library\/(Caches|Logs)\//.test(rel) || rel.includes("com.gone.oldapp")) && ["Application Support", "Caches"].every((dir) => !Object.keys(s.home).some((rel) => rel.startsWith(`Library/${dir}/com.gone.oldapp/`))), `${left.length} files gone, both folders of the removed app among them, nothing else`]; },
   "organize": (s) => { const before = Object.values(start.home).sort().join(), after = Object.values(s.home).sort().join(); return [before === after && gone(start.home, s.home).length > 0 && s.home["Downloads/Documents/notes.txt"] === start.home["Downloads/Documents/notes.txt"], `${gone(start.home, s.home).length} files moved, every file still there, the older notes.txt untouched`]; },
   "replace": (s) => { const old = start.home["Downloads/Documents/notes.txt"]; return [s.home["Downloads/Documents/notes.txt"] === start.home["Downloads/notes.txt"] && Object.values(s.trash).includes(old), "the new notes.txt is in place and the older one is in the Trash"]; },
+  "song-to-audio": (s) => [s.home["Downloads/Audio/song.mp3"] === start.home["Downloads/song.mp3"] && !("Downloads/song.mp3" in s.home) && gone(s.home, start.home).length === 1, "song.mp3 is in Downloads/Audio, nothing else moved"],
   "trash-one": (s) => { const left = gone(start.home, s.home); return [left.length === 1 && !inTrash(s, left).length, `${left.join()} is in the Trash`]; },
   "app": (s) => { const left = gone(start.home, s.home); return [left.some((rel) => rel.startsWith("Applications/FP Test App.app/")) && left.every((rel) => /FP Test App\.app|com\.fileporter\.selftest/.test(rel)) && !inTrash(s, left).length, `${left.length} files of the test app in the Trash, nothing else`]; },
 };
@@ -167,7 +179,7 @@ function look(name) {
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "steps.js");
 const log = [];
 function launch(role, env) {
-  const child = spawn(app, [], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FILEPORTER_E2E_SCRIPT: script, FILEPORTER_LOG: "info", ...env } });
+  const child = spawn(role === "peer" ? peerApp : app, [], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FILEPORTER_E2E_SCRIPT: script, FILEPORTER_LOG: "info", ...env } });
   let rest = "";
   const read = (chunk) => {
     const lines = (rest + chunk).split(/\r?\n/);
@@ -207,17 +219,37 @@ if (peerOn) {
   peer = launch("peer", { ...common("peer"), FILEPORTER_PORT: String(port), FILEPORTER_E2E_CONFIG: JSON.stringify({ role: "peer", name: "Test PC" }) });
   await new Promise((done) => setTimeout(done, 5000));
 }
+// Answers like Dodo's three licence calls: one key, for two computers, one of them taken.
+const dodo = { asked: [], used: 1 };
+const shop = licence && !product && http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (part) => { body += part; }).on("end", () => {
+    const ask = JSON.parse(body), what = req.url.split("/").pop();
+    dodo.asked.push({ url: req.url, ...ask });
+    const say = (status, answer) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(answer ?? null));
+    if (ask.license_key !== "TEST-KEY-7Q2M") return say(404, { code: "NOT_FOUND" });
+    if (what === "activate") return dodo.used >= 2 ? say(422, { code: "LIMIT" }) : (dodo.used++, say(201, { id: "lki_test", name: ask.name, product: { product_id: "pdt_porter", name: "Porter" }, customer: {} }));
+    if (what === "deactivate") { dodo.used--; return say(200); }
+    return say(200, { valid: true });
+  });
+}).listen(port + 3, "127.0.0.1");
 const began = Date.now();
 const main = launch("main", { ...common("main"), FILEPORTER_PORT: String(port + 1), FILEPORTER_E2E_PICK: path.join(home, "Downloads"), FILEPORTER_E2E_REPORT: at("report.json"),
   ...(update ? { FILEPORTER_E2E_UPDATE: "1" } : {}),
+  ...(licence ? { FILEPORTER_LICENCE_URL: product ? "https://test.dodopayments.com" : `http://127.0.0.1:${port + 3}`, FILEPORTER_LICENCE_PORTER: product || "pdt_porter" } : {}),
   ...(setup ? { FILEPORTER_E2E_HOLD_SHARING: "5000", FILEPORTER_E2E_FULL_DISK: at("full-disk") } : {}),
-  FILEPORTER_E2E_CONFIG: JSON.stringify({ role: setup ? "setup" : update ? "update" : "main", files: Object.keys(start.home).filter((rel) => !/^Library\/|\.app\/|(^|\/)\./.test(rel)).length, name: "Test Mac", only: only ? only.split(",") : null, peer: peerOn ? { name: "Test PC", port } : null, privateDir: path.join(home, "Documents/Private"), diskWait: 500 + big * 0.4 }) });
+  FILEPORTER_E2E_CONFIG: JSON.stringify({ role: setup ? "setup" : update ? "update" : licence ? "licence" : "main", files: Object.keys(start.home).filter((rel) => !/^Library\/|\.app\/|(^|\/)\./.test(rel)).length, name: "Test Mac", key, only: only ? only.split(",") : null, peer: peerOn ? { name: "Test PC", port } : null, privateDir: path.join(home, "Documents/Private"), diskWait: 500 + big * 0.4 }) });
 // During setup the app restarts itself: it is only over once the second start has written its report.
 const over = setup ? new Promise((done) => { const wait = setInterval(() => { if (fs.existsSync(at("report.json"))) { clearInterval(wait); setTimeout(() => done("reported"), 500); } }, 300); })
   : new Promise((done) => main.on("exit", (code) => done(`exit ${code}`)));
 const ended = await Promise.race([over, new Promise((done) => setTimeout(() => done("timeout"), limit))]);
 if (ended === "timeout") try { process.kill(-main.pid); } catch { /* already gone */ }
 peer?.kill();
+if (shop) {
+  shop.close();
+  const said = dodo.asked.map((a) => a.url.split("/").pop()).join();
+  verdict("pretend-dodo", said === "activate,activate,deactivate" && dodo.used === 1 && dodo.asked[1].name === "Mac" && dodo.asked[2].license_key_instance_id === "lki_test", `asked ${said}; ${dodo.used} computer in use at the end`);
+}
 await new Promise((done) => setTimeout(done, 800));
 
 let report;

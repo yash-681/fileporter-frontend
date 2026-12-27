@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { AppRow } from "../components/apps/AppRow";
 import { AppsBrain } from "../components/apps/AppsBrain";
 import { LiveAsk } from "../components/apps/LiveAsk";
@@ -20,19 +20,27 @@ import { useApp } from "../state/AppContext";
 import type { PageDef } from "../types";
 import "../styles/apps.css";
 
-const SORTS: [AppsSort, string, string][] = [
-  ["size", "App size", "Biggest first"],
-  ["name", "Name", "A to Z"],
-  ["used", "Last used", "Longest ago first"],
-  ["installed", "Installed", "Newest first"],
+const SORTS: [AppsSort, string][] = [
+  ["size", "Biggest first"],
+  ["small", "Smallest first"],
+  ["used", "Recently used"],
+  ["unused", "Not used for longest"],
+  ["installed", "Newest installed"],
+  ["name", "Name"],
 ];
+
+/** An app that is open is in use now, whatever the last recorded date says. */
+const used = (app: SampleApp) => app.running ? -1 : app.usedDaysAgo;
+/** Smallest first; what isn't known comes last, whichever way round. */
+const byDays = (a: number | null, b: number | null, dir: 1 | -1) => a === null || b === null ? Number(a === null) - Number(b === null) : dir * (a - b);
 
 const compare: Record<AppsSort, (a: SampleApp, b: SampleApp) => number> = {
   size: (a, b) => b.size - a.size,
+  small: (a, b) => a.size - b.size,
   name: (a, b) => a.name.localeCompare(b.name),
-  // Unknown dates sort last.
-  used: (a, b) => (b.usedDaysAgo ?? -1) - (a.usedDaysAgo ?? -1),
-  installed: (a, b) => (a.installedDaysAgo ?? Infinity) - (b.installedDaysAgo ?? Infinity),
+  used: (a, b) => byDays(used(a), used(b), 1),
+  unused: (a, b) => byDays(used(a), used(b), -1),
+  installed: (a, b) => byDays(a.installedDaysAgo, b.installedDaysAgo, 1),
 };
 
 const NONE: Record<string, boolean> = {};
@@ -78,7 +86,7 @@ function AppsPane({ apps: installed, plat, startup, emptyText, note, onRemove }:
   const q = s.q.trim().toLowerCase();
   const shown = installed
     .filter((a) => !q || a.name.toLowerCase().includes(q))
-    .sort((a, b) => s.dir * compare[s.sort](a, b));
+    .sort((a, b) => compare[s.sort](a, b) || a.name.localeCompare(b.name));
   const selected = s.sel.map((id) => installed.find((a) => a.id === id)).filter((a): a is SampleApp => !!a);
   const total = sum(selected.flatMap((a) => removesOf(a, s.chk)));
   const whole = selected.filter((a) => removesApp(a, s.chk)).length;
@@ -123,8 +131,6 @@ function AppsPane({ apps: installed, plat, startup, emptyText, note, onRemove }:
   }, []);
 
   const setView = (view: AppsView) => set(() => ({ view }));
-  const sortLabel = SORTS.find(([k]) => k === s.sort)!;
-  const reversed = s.dir === -1;
 
   const seg = startup && (
     <div className="seg apps-seg" role="group" aria-label="Apps view">
@@ -160,14 +166,10 @@ function AppsPane({ apps: installed, plat, startup, emptyText, note, onRemove }:
             </label>
             <label className="apps-sort">
               <span className="sr">Sort by</span>
-              <select value={s.sort} onChange={(e) => set(() => ({ sort: e.target.value as AppsSort, dir: 1 }))}>
+              <select value={s.sort} onChange={(e) => set(() => ({ sort: e.target.value as AppsSort }))}>
                 {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </label>
-            <button type="button" className="btn sm apps-dir" onClick={() => set((p) => ({ dir: p.dir === 1 ? -1 : 1 }))}
-              aria-label={`Sort order: ${reversed ? "reversed" : sortLabel[2]}. Change order`} title="Change order">
-              {reversed ? <ArrowUpNarrowWide size={15} aria-hidden="true" /> : <ArrowDownWideNarrow size={15} aria-hidden="true" />}
-            </button>
           </div>
 
           <div className="apps-scroll" ref={listRef} onScroll={(e) => { listTop = e.currentTarget.scrollTop; }}>
@@ -190,7 +192,7 @@ function AppsPane({ apps: installed, plat, startup, emptyText, note, onRemove }:
             ) : (
               <ul className="apps-list">
                 {shown.map((a) => (
-                  <AppRow key={a.id} app={a} selected={s.sel.includes(a.id)} open={!!s.open[a.id]} chk={s.sel.includes(a.id) ? s.chk : NONE}
+                  <AppRow key={a.id} app={a} byUse={s.sort === "used" || s.sort === "unused"} selected={s.sel.includes(a.id)} open={!!s.open[a.id]} chk={s.sel.includes(a.id) ? s.chk : NONE}
                     onToggleOpen={toggleOpen} onToggleSelect={toggleSelect} onToggleFile={toggleFile} />
                 ))}
               </ul>

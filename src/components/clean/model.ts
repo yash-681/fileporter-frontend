@@ -71,7 +71,8 @@ export interface CleanItem {
 
 export interface CleanCategory extends CleanCategoryDef {
   items: CleanItem[];
-  /** Items the backend reported beyond the loaded pages (not listed or selectable here). */
+  /** Items the backend reported beyond the loaded pages (not listed or selectable here). Never part of a total,
+      which only counts what can be chosen here. */
   more: { count: number; bytes: number };
 }
 
@@ -84,6 +85,12 @@ export interface CleanData {
   /** Some scans have no finished duplicate check, so copies may be missing. */
   duplicatesUnchecked: string[];
 }
+
+/** The totals of what is listed, so the headline, its parts and the review always add up to the same number. */
+export const totalsOf = (categories: CleanCategory[]) => ({
+  totalBytes: categories.reduce((sum, category) => sum + bytesOf(category.items), 0),
+  itemCount: categories.reduce((sum, category) => sum + category.items.length, 0),
+});
 
 export const EMPTY_DATA: CleanData = { categories: [], totalBytes: 0, itemCount: 0, duplicatesUnchecked: [] };
 
@@ -166,9 +173,7 @@ export function buildCleanData(results: ScanResult[], extras: CleanItem[] = []):
   })).filter((category) => category.items.length || category.more.count);
   const scannedAt = results.map((result) => result.finishedAt).sort().pop();
   return {
-    categories,
-    totalBytes: categories.reduce((sum, category) => sum + bytesOf(category.items) + category.more.bytes, 0),
-    itemCount: categories.reduce((sum, category) => sum + category.items.length + category.more.count, 0),
+    categories, ...totalsOf(categories),
     scannedAt: scannedAt ?? extras.map((item) => item.measuredAt ?? item.modifiedAt).filter(Boolean).sort().pop(),
     duplicatesUnchecked: results.filter((result) => !result.duplicatesChecked).map((result) => result.folderName),
   };
@@ -182,7 +187,7 @@ export const preselection = (data: CleanData) => new Set(data.categories.flatMap
 /** Bytes per landing group: large files, duplicates and unnecessary files. */
 export function groupTotals(data: CleanData): Record<CleanGroup, number> {
   const totals: Record<CleanGroup, number> = { large: 0, duplicates: 0, unnecessary: 0 };
-  for (const category of data.categories) totals[category.group] += bytesOf(category.items) + category.more.bytes;
+  for (const category of data.categories) totals[category.group] += bytesOf(category.items);
   return totals;
 }
 

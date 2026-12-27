@@ -6,14 +6,15 @@ export function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+/** `null` when the system keeps no date for the app: that says nothing about whether it is used. */
 export function lastUsedText(days: number | null) {
-  if (days === null) return "last used unknown";
-  if (days <= 0) return "active today";
-  if (days === 1) return "active yesterday";
-  if (days < 14) return `last used ${days} days ago`;
-  if (days < 60) return `last used ${Math.round(days / 7)} weeks ago`;
-  if (days < 365) return `last used ${Math.round(days / 30)} months ago`;
-  return "last used over a year ago";
+  if (days === null) return "Last use not known";
+  if (days <= 0) return "Used today";
+  if (days === 1) return "Used yesterday";
+  if (days < 14) return `Used ${days} days ago`;
+  if (days < 60) return `Used ${Math.round(days / 7)} weeks ago`;
+  if (days < 365) return `Used ${Math.round(days / 30)} months ago`;
+  return "Not used for over a year";
 }
 
 export const removesOf = (app: SampleApp, chk: Record<string, boolean>) => app.files.filter((f) => chk[f.key]);

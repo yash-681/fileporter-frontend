@@ -13,7 +13,7 @@ import { onBackendEvent, track } from "../../backend/events";
 import { hasCommand } from "../../backend/features";
 import { forgetScan, recordScan } from "../../backend/knownScans";
 import { orphanItems, ruleItems, systemItems } from "./junkData";
-import { buildCleanData, preselection, type CleanData, type CleanItem, type ScanResult } from "./model";
+import { buildCleanData, preselection, totalsOf, type CleanData, type CleanItem, type ScanResult } from "./model";
 
 export interface ScanFolder {
   id: string;
@@ -46,8 +46,13 @@ export interface LiveSnapshot {
   runFailed: string[];
   /** How each folder ended when the whole run failed. */
   runFolders: ScanFolder[];
-  /** A scan has just finished and its results are being grouped. */
+  /** A scan has just finished and its results are being counted. */
   preparing: boolean;
+  /** Every part (files, rebuildable folders, junk) has been counted, so the total can be shown. Stays true while the same
+      results are read again: what is on screen is complete and is replaced in one go. */
+  settled: boolean;
+  /** Which parts are counted while `settled` is false. */
+  counted: { files: boolean; folders: boolean };
   selection: ReadonlySet<string>;
   /** Junk measuring problems that didn't stop the rest of Clean (e.g. protected folders). */
   junkNote: string | null;
@@ -55,20 +60,25 @@ export interface LiveSnapshot {
   junkMeasured: { at: string; cached: boolean } | null;
   /** True while the junk measuring (or its refresh) is running, so the screen can say "Updating…" and offer Cancel. */
   junkBusy: boolean;
-  /** The results are shown, and folders that can be rebuilt are still being looked for. */
-  more: boolean;
+  /** Rebuildable folders couldn't be looked for, so they are missing from the total. */
+  foldersMissed: boolean;
 }
 
-let snap: LiveSnapshot = { key: "", status: "idle", data: null, error: null, run: null, runError: null, runFailed: [], runFolders: [], preparing: false, selection: new Set(), junkNote: null, junkMeasured: null, junkBusy: false, more: false };
+let snap: LiveSnapshot = { key: "", status: "idle", data: null, error: null, run: null, runError: null, runFailed: [], runFolders: [], preparing: false, settled: false, counted: { files: false, folders: false }, selection: new Set(), junkNote: null, junkMeasured: null, junkBusy: false, foldersMissed: false };
 const listeners = new Set<() => void>();
-const set = (patch: Partial<LiveSnapshot>) => { snap = { ...snap, ...patch }; listeners.forEach((listener) => listener()); };
+/** The one place that decides whether a total may be shown: never a part of it first and the rest later. */
+const settle = (next: LiveSnapshot): LiveSnapshot => {
+  if (!next.data) return next.settled ? { ...next, settled: false } : next;
+  return next.status === "ready" && !next.junkBusy && (!next.settled || next.preparing) ? { ...next, settled: true, preparing: false } : next;
+};
+const set = (patch: Partial<LiveSnapshot>) => { snap = settle({ ...snap, ...patch }); listeners.forEach((listener) => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); startWatching(); return () => { listeners.delete(listener); }; };
 
 export const useLiveClean = () => useSyncExternalStore(subscribe, () => snap);
 
-/** Kinds asked for one by one; at most this many pages of 500 each are listed per kind. */
+/** Kinds asked for one by one. Copies are all listed, up to what one clean-up takes (10,000), so their total is exact. */
 const KINDS: SuggestionKind[] = ["duplicates", "temporary", "installer", "large", "old"];
-const MAX_PAGES = 4;
+const pagesOf = (kind: SuggestionKind) => kind === "duplicates" ? { most: 10, limit: 1000 } : { most: 4, limit: 200 };
 
 let generation = 0;
 let lastScans: ScanSummary[] = [];
@@ -82,8 +92,9 @@ async function loadKind(scanId: string, kind: SuggestionKind) {
   const items: SuggestionItem[] = [];
   let cursor: string | undefined;
   let count = 0, bytes = 0, checked = true;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const result = await api.suggestionsList({ scanId, kinds: [kind], limit: 500, ...(cursor ? { cursor } : {}) });
+  const { most, limit } = pagesOf(kind);
+  for (let page = 0; page < most; page++) {
+    const result = await api.suggestionsList({ scanId, kinds: [kind], limit, ...(cursor ? { cursor } : {}) });
     if (page === 0) {
       const total = result.totals.find((entry) => entry.kind === kind);
       count = total?.count ?? result.items.length;
@@ -99,7 +110,7 @@ async function loadKind(scanId: string, kind: SuggestionKind) {
 
 /** Folders a tool can rebuild. On a whole computer this takes far longer than all the rest. */
 const loadRegenerable = (scanId: string, ping: PingResponse | null | undefined) => hasCommand(ping, "regenerable_folders_list")
-  ? api.regenerableFoldersList({ scanId }).then((value) => value.items).catch(() => [])
+  ? api.regenerableFoldersList({ scanId }).then((value) => value.items).catch(() => null)
   : Promise.resolve([]);
 
 async function loadScan(scan: ScanSummary): Promise<ScanResult | null> {
@@ -121,44 +132,29 @@ async function loadScan(scan: ScanSummary): Promise<ScanResult | null> {
 async function load(scans: ScanSummary[], ping: PingResponse | null | undefined, key: string) {
   const id = ++generation;
   const sameKey = key === snap.key;
-  set({ key, status: "loading", error: null, more: false, ...(sameKey ? {} : { data: null }) });
+  set({ key, status: "loading", error: null, counted: { files: false, folders: false }, ...(sameKey ? {} : { data: null }) });
   try {
     if (!hasCommand(ping, "suggestions_list")) {
       throw { code: "E_INVALID_INPUT", message: "This version of FilePorter can’t list clean-up suggestions. Update FilePorter to use Clean.", retryable: false } satisfies AppError;
     }
-    const folders = scans.map((scan) => loadRegenerable(scan.scanId, ping));
-    const results = (await Promise.all(scans.map(loadScan))).filter((value): value is ScanResult => !!value);
+    const part = (done: Partial<LiveSnapshot["counted"]>) => { if (id === generation) set({ counted: { ...snap.counted, ...done } }); };
+    // Folders take the longest. The results wait for them: a total that grows afterwards looks like a mistake.
+    const [folders, files] = await Promise.all([
+      Promise.all(scans.map((scan) => loadRegenerable(scan.scanId, ping))).then((value) => { part({ folders: true }); return value; }),
+      Promise.all(scans.map(loadScan)).then((value) => { part({ files: true }); return value; }),
+    ]);
     if (id !== generation) return;
-    const addFolders = async () => {
-      const found = new Map((await Promise.all(folders)).map((items, index) => [scans[index].scanId, items]));
-      return results.map((result) => ({ ...result, regenerable: found.get(result.scanId) ?? [] }));
-    };
-    if (sameKey && snap.data) {
-      // What is on screen stays until everything is read again, so nothing in it comes and goes.
-      const complete = await addFolders();
-      if (id !== generation) return;
-      results.splice(0, results.length, ...complete);
-    }
-    const progressive = !(sameKey && snap.data);
+    const results = files.flatMap((result, index) => (result ? [{ ...result, regenerable: folders[index] ?? [] }] : []));
     lastResults = results;
     const data = buildCleanData(results, extras);
     const keys = new Set(data.categories.flatMap((category) => category.items.map((item) => item.key)));
     // A reload of the same results keeps the user's choices; new results start from the evidence-backed selection.
     const selection = sameKey && snap.data ? new Set([...snap.selection].filter((itemKey) => keys.has(itemKey))) : preselection(data);
     extras.forEach((item) => knownExtras.add(item.key));
-    set({ status: "ready", data, selection, preparing: false, more: progressive });
-    if (!progressive) return;
-    const complete = await addFolders();
-    if (id !== generation || !snap.data) return;
-    lastResults = complete;
-    set({ more: false });
-    if (!complete.some((result) => result.regenerable.length)) return;
-    const all = buildCleanData(complete, extras), suggested = preselection(all);
-    const now = new Set(all.categories.flatMap((category) => category.items.map((item) => item.key)));
-    set({ data: all, selection: new Set([...[...snap.selection].filter((itemKey) => now.has(itemKey)), ...[...suggested].filter((itemKey) => !keys.has(itemKey) && !knownExtras.has(itemKey))]) });
+    set({ status: "ready", data, selection, foldersMissed: folders.includes(null) });
   } catch (e) {
     if (id !== generation) return;
-    set({ status: "error", error: toAppError(e), preparing: false, more: false });
+    set({ status: "error", error: toAppError(e), preparing: false });
   }
 }
 
@@ -166,14 +162,19 @@ async function load(scans: ScanSummary[], ping: PingResponse | null | undefined,
 export function ensureLoaded(scans: ScanSummary[], ping: PingResponse | null | undefined) {
   lastScans = scans;
   lastPing = ping;
-  const key = scans.map((scan) => scan.scanId).sort().join(",");
+  // Halfway through a run the copies aren't checked yet; the run reads everything once when it ends.
+  if (snap.run) return;
+  const key = keyOf(scans);
   if (key === snap.key && snap.status !== "idle") return;
   if (!key) { generation++; lastResults = []; set({ key, status: "ready", data: buildCleanData([], extras), error: null, selection: new Set(), preparing: false }); return; }
   void load(scans, ping, key);
 }
 
+const keyOf = (scans: ScanSummary[]) => scans.map((scan) => scan.scanId).sort().join(",");
+
 export function reload() {
-  if (snap.key) void load(lastScans, lastPing, snap.key);
+  const key = keyOf(lastScans);
+  if (key) void load(lastScans, lastPing, key);
 }
 
 export function setSelection(next: ReadonlySet<string>) { set({ selection: next }); }
@@ -196,9 +197,7 @@ export function removeItems(keys: ReadonlySet<string>) {
   if (!snap.data) return;
   const categories = snap.data.categories.map((category) => ({ ...category, items: category.items.filter((item) => !keys.has(item.key)) }))
     .filter((category) => category.items.length || category.more.count);
-  const data = { ...snap.data, categories,
-    totalBytes: categories.reduce((sum, category) => sum + category.items.reduce((a, item) => a + item.sizeBytes, 0) + category.more.bytes, 0),
-    itemCount: categories.reduce((sum, category) => sum + category.items.length + category.more.count, 0) };
+  const data = { ...snap.data, categories, ...totalsOf(categories) };
   set({ data, selection: new Set([...snap.selection].filter((key) => !keys.has(key))) });
 }
 
@@ -301,7 +300,8 @@ export async function startScan(folders: GrantedFolder[], ping: PingResponse | n
   noteRunning(null);
   const all = failed.length === folders.length;
   const ended = snap.run as ScanRun | null;
-  set({ run: null, runError: all && failed[0] ? failed[0].error : null, runFailed: all ? [] : failed.map((entry) => entry.name), runFolders: all && ended ? ended.folders : [], preparing: !all && !cancelled });
+  const read = !all && !cancelled;
+  set({ run: null, ...(read ? { status: "loading" as const } : {}), runError: all && failed[0] ? failed[0].error : null, runFailed: all ? [] : failed.map((entry) => entry.name), runFolders: all && ended ? ended.folders : [], preparing: read });
   // Same scan IDs (e.g. a cancelled first scan) don't change the key, so refresh explicitly.
   reload();
 }
@@ -371,6 +371,8 @@ export async function loadJunk(ping: PingResponse | null | undefined, trashLabel
   // A source that was stopped or failed keeps the rows it had: stopping a refresh must not make junk disappear.
   const before = (kind: "rule" | "orphan" | "system") => extras.filter((item) => item.target.type === "junk" && item.target.kind === kind);
   const stopped = (reason: unknown) => toAppError(reason).code === "E_CANCELLED";
+  // Stopped before anything was measured: say what the total leaves out.
+  if ([[rules, "rule"], [orphans, "orphan"], [system, "system"]].some(([result, kind]) => (result as PromiseSettledResult<unknown>).status === "rejected" && stopped((result as PromiseRejectedResult).reason) && !before(kind as "rule").length)) notes.push("Measuring app caches and leftovers was stopped, so this total may leave some out");
   if (rules.status === "fulfilled") {
     next.push(...ruleItems(rules.value, trash));
     if (rules.value.supported && !rules.value.complete) notes.push(`Some app caches couldn’t be fully measured, so sizes may be larger${ping?.os === "macos" ? ". Allow Full Disk Access to see everything" : ""}`);

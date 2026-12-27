@@ -7,14 +7,12 @@ import { SAMPLE_STARTUP } from "../../data/apps";
  */
 
 export type AppsView = "uninstall" | "startup";
-export type AppsSort = "size" | "name" | "used" | "installed";
+export type AppsSort = "size" | "small" | "name" | "used" | "unused" | "installed";
 
 export interface AppsState {
   view: AppsView;
   q: string;
   sort: AppsSort;
-  /** 1 is the natural order of the sort (biggest, A to Z, longest ago, newest); -1 reverses it. */
-  dir: 1 | -1;
   /** Selected app ids, in the order they were picked. */
   sel: string[];
   /** Ticked file keys. */
@@ -30,7 +28,6 @@ let state: AppsState = {
   view: "uninstall",
   q: "",
   sort: "size",
-  dir: 1,
   sel: [],
   chk: {},
   open: {},

@@ -19,11 +19,13 @@ import { ago, plural, size } from "../components/clean/model";
 import { SettingsActions } from "../components/SettingsActions";
 import { UpdateSteps } from "../components/UpdateBanner";
 import { checkForUpdates, installUpdate, useUpdates } from "../backend/updates";
+import { useLicence } from "../backend/licence";
+import { LicenceGroup } from "../components/settings/LicenceGroup";
 import { PopMenu } from "../components/settings/PopMenu";
 import { Keys, RetentionSelect, SettingRow, SettingsGroup, SettingsMore, Status, Switch, describedBy, hintId } from "../components/settings/SettingsControls";
 import { SettingsLayout, SettingsSkeleton, type SettingsSectionDef } from "../components/settings/SettingsLayout";
 import { ThemeCards } from "../components/settings/ThemeCards";
-import { saveTheme } from "../data/themes";
+import { applyTheme, saveTheme } from "../data/themes";
 import { CATEGORY_LABELS } from "../lib/categoryFiles";
 import { errorDetail } from "../lib/duplicates";
 import { modKey } from "../lib/format";
@@ -39,13 +41,14 @@ const lines = (values?: string[]) => (values ?? []).join("\n");
 // Keep a trailing empty line while typing so Enter starts a new entry; changedBackendSettings drops blanks before saving.
 const parseLines = (text: string) => text.split("\n").map((line, index, all) => index === all.length - 1 ? line : line.trim()).filter((line, index, all) => line !== "" || index === all.length - 1);
 
-type Section = "general" | "folders" | "appearance" | "scanning" | "transfers" | "about";
+type Section = "general" | "folders" | "appearance" | "scanning" | "transfers" | "licence" | "about";
 const SECTIONS: SettingsSectionDef<Section>[] = [
   { id: "general", label: "General" },
   { id: "folders", label: "Folder access" },
   { id: "appearance", label: "Appearance" },
   { id: "scanning", label: "Scanning" },
   { id: "transfers", label: "Transfers" },
+  { id: "licence", label: "Licence" },
   { id: "about", label: "About" },
 ];
 
@@ -69,6 +72,7 @@ export function LiveSettings() {
   const [picking, setPicking] = useState<"home" | "folder" | null>(null);
   const patch = settings && draft ? changedBackendSettings(settings, draft) : {};
   const updates = useUpdates();
+  const licence = useLicence().status;
   const [upToDate, setUpToDate] = useState(false);
   // "You're on the latest version" fades out after 10 seconds.
   useEffect(() => {
@@ -86,7 +90,17 @@ export function LiveSettings() {
     return () => window.clearTimeout(timer);
   }, [message]);
   const [overview, setOverview] = useState<OverviewSummary | null>(null);
-  const [viewSize, setViewSize] = useFileViewSize();
+  const [savedView, saveView] = useFileViewSize();
+  const [view, setView] = useState(savedView);
+  // A theme shows on the whole app while it is being chosen; Discard brings the saved one back.
+  useEffect(() => applyTheme(theme), [theme]);
+  const canNudge = hasCommand(state.backend?.ping, "junk_index_status") && hasCommand(state.backend?.ping, "junk_nudge_set");
+  const [savedNudge, setSavedNudge] = useState<boolean | null>(null);
+  const [nudge, setNudge] = useState(false);
+  useEffect(() => {
+    if (!canNudge) return;
+    api.junkIndexStatus().then(({ nudgeEnabled }) => { setSavedNudge(nudgeEnabled); setNudge(nudgeEnabled); }, (e: unknown) => setError(toAppError(e)));
+  }, [canNudge]);
   useEffect(() => {
     // Settings stays mounted, so the totals are read again each time it opens.
     if (state.page !== "settings" || !hasCommand(state.backend?.ping, "overview_summary")) return;
@@ -95,7 +109,7 @@ export function LiveSettings() {
       .catch((e: unknown) => console.error("Could not load the overview summary.", e));
     return () => { active = false; };
   }, [state.backend?.ping, state.page]);
-  const dirty = Object.keys(patch).length > 0 || theme !== savedTheme;
+  const dirty = Object.keys(patch).length > 0 || theme !== savedTheme || view !== savedView || (savedNudge !== null && nudge !== savedNudge);
   const nameError = draft ? nameProblem(draft.deviceName) : null;
 
   const load = async () => {
@@ -138,6 +152,13 @@ export function LiveSettings() {
         update((s) => { s.pathMode = next.pathDisplayMode; });
         backendSaved = true;
       }
+      if (savedNudge !== null && nudge !== savedNudge) {
+        const { nudgeEnabled } = await api.junkNudgeSet({ enabled: nudge });
+        setSavedNudge(nudgeEnabled);
+        setNudge(nudgeEnabled);
+        backendSaved = true;
+      }
+      if (view !== savedView) saveView(view);
       if (theme !== savedTheme) {
         saveTheme(theme);
         setSavedTheme(theme);
@@ -161,7 +182,7 @@ export function LiveSettings() {
       setMessage({
         type: "error",
         text: backendSaved
-          ? "Backend settings were saved, but the theme could not be saved. Try again."
+          ? "Some settings were saved, but not all of them. Try again."
           : error.code === "E_INTERNAL" ? "Could not save settings. Your changes are still pending."
             : extension ? `“${extension}” can’t be used as a category extension: ${error.message}` : error.message,
       });
@@ -174,6 +195,8 @@ export function LiveSettings() {
   const discard = () => {
     setDraft(settings);
     setTheme(savedTheme);
+    setView(savedView);
+    setNudge(savedNudge ?? false);
     setError(null);
     setMessage(null);
     setFieldErrors({});
@@ -290,7 +313,7 @@ export function LiveSettings() {
             </div>
           </SettingsGroup>
           <ProtectedPathsGroup active={state.page === "settings" && section === "folders"} />
-          <JunkReminderGroup />
+          {canNudge && <JunkReminderGroup enabled={nudge} disabled={busy || savedNudge === null} onChange={(on) => { setNudge(on); setMessage(null); }} />}
           <SettingsGroup title="Computer permissions">
             <SettingRow title="Home folder"
               hint={picking === "home" && homeName ? mac ? `In the window that opened, click “${homeName}” under Locations, then click Open.` : `In the window that opened, go to ${home?.path}, then click ${pickerButton()}.`
@@ -310,7 +333,7 @@ export function LiveSettings() {
       }
 
       case "appearance": return <>
-        <SettingsGroup title="Theme" hint="Changes the whole app when you save">
+        <SettingsGroup title="Theme" hint="Shows right away. Save to keep it">
           <ThemeCards value={theme} disabled={busy || !settings} onChange={(next) => { setTheme(next); setMessage(null); }} />
         </SettingsGroup>
         <SettingsGroup>
@@ -319,9 +342,9 @@ export function LiveSettings() {
             <PopMenu<PathDisplayMode> id="path-mode" label="Show file locations as" value={draft.pathDisplayMode} disabled={busy} describedBy={hintId("path-mode")}
               options={[["friendly", "Friendly labels"], ["short", "Shortened path"], ["full", "Full path"]]} onChange={(value) => change({ pathDisplayMode: value })} />
           </SettingRow>
-          <SettingRow id="view-size" title="File view size" hint="Applies at once">
-            <PopMenu<FileViewSize> id="view-size" label="File view size" value={viewSize} describedBy={hintId("view-size")}
-              options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]]} onChange={setViewSize} />
+          <SettingRow id="view-size" title="File view size" hint={view === "small" ? "One line for each file" : view === "large" ? "With a picture of each file" : "Name, folder, size and date"}>
+            <PopMenu<FileViewSize> id="view-size" label="File view size" value={view} disabled={busy} describedBy={hintId("view-size")}
+              options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]]} onChange={(size) => { setView(size); setMessage(null); }} />
           </SettingRow>
         </SettingsGroup>
       </>;
@@ -393,6 +416,9 @@ export function LiveSettings() {
           </SettingsGroup>
         </>;
       }
+
+      case "licence":
+        return licence && <LicenceGroup licence={licence} onMessage={setMessage} />;
 
       case "about": {
         const backend = state.backend;
@@ -478,8 +504,8 @@ export function LiveSettings() {
   </>;
 
   return (
-    <SettingsLayout theme={theme} sub="Choose how FilePorter works on this computer. Most changes apply when you save them."
-      sections={SECTIONS} section={section} onSection={setSection} banners={banners}
+    <SettingsLayout theme={theme} sub="Choose how FilePorter works on this computer. Changes count once you save them."
+      sections={licence ? SECTIONS : SECTIONS.filter((item) => item.id !== "licence")} section={section} onSection={setSection} banners={banners}
       footer={<SettingsActions dirty={dirty} busy={busy} problem={nameError ? "Enter a computer name to save" : null} onSave={() => { void save(); }} onDiscard={discard} />}>
       {draft ? content() : error ? <p className="st-note-muted">Settings couldn’t be loaded. Your saved settings haven’t changed.</p> : <SettingsSkeleton />}
     </SettingsLayout>

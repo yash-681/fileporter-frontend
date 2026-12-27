@@ -15,13 +15,14 @@ const SECTION_ICONS: Record<string, string> = {
   appearance: "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18",
   scanning: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L21 21",
   transfers: "M4 9h14l-4-4M20 15H6l4 4",
+  licence: "M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10.8 12.2L20 3M16 7l3 3",
   about: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.6v.1",
 };
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(Math.max(low, high), value));
 
 /**
- * The Settings window: a glass window over the screen you came from, six icon sections across the top, the chosen
+ * The Settings window: a glass window over the screen you came from, icon sections across the top, the chosen
  * section below. Drag it by its header; Esc or the red button closes it. The screen behind stays mounted but inert.
  */
 export function SettingsLayout<T extends string>({ theme, sub, sections, section, onSection, banners, children, footer }: {

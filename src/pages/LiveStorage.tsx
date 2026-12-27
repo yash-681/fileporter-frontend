@@ -19,13 +19,12 @@ import { withContextSort } from "../lib/navigation";
 import { KIND_SQUARES } from "../components/organize/planText";
 import { useApp } from "../state/AppContext";
 import { useScope } from "../state/scope";
-import { PlanScreen, PlanStatus, usePlanFlow } from "./LivePlan";
 
 const KINDS = Object.keys(CATEGORY_LABELS) as FileKind[];
 const many = (count: number, one: string) => `${count.toLocaleString()} ${count === 1 ? one : `${one}s`}`;
 const names = (list: string[]) => list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 
-/** Organize → Storage: disk space, files by type, what FilePorter has done and known storage locations. */
+/** Organize → Storage: disk space, files by type, what FilePorter has done and the space other apps use. */
 export function LiveStorage() {
   const { go, state } = useApp();
   const ping = state.backend?.ping;
@@ -57,8 +56,6 @@ export function LiveStorage() {
     try { setInsights(await api.spaceInsights()); setInsightsError(null); } catch (e) { setInsightsError(toAppError(e).message); }
   }, [canMeasure]);
   useEffect(() => { void measure(); }, [measure]);
-  const flow = usePlanFlow(() => { void measure(); });
-  if (flow.open) return <PlanScreen flow={flow} />;
 
   const refresh = async () => {
     if (refreshing) return;
@@ -78,7 +75,6 @@ export function LiveStorage() {
   return <>
     <OrganizeHead sub={main && room !== null && main.totalBytes !== null ? `${main.displayName} has ${fmt(room)} available of ${fmt(main.totalBytes)}` : "Disk use and files by type"} />
     {error && <div className="scn-note err" role="alert"><span>Couldn’t load storage. {error.message}</span></div>}
-    <PlanStatus flow={flow} />
     <VolumeList {...volumes} mac={ping?.os === "macos"} />
     <section aria-label="Files by type">
       <h2 className="org-section">Files by type{types.length > 0 && <span>{fmt(types.reduce((sum, row) => sum + row.totalBytes, 0))}, {many(types.reduce((sum, row) => sum + row.fileCount, 0), "file")}</span>}</h2>
@@ -90,11 +86,11 @@ export function LiveStorage() {
     {done && <section aria-label="What FilePorter has done for you"><h2 className="org-section">What FilePorter has done for you</h2><ul className="org-rows">
       {done.bytesFreed !== null && <Fact name="Space freed" value={fmt(done.bytesFreed)} />}
       <Fact name="Duplicates removed" value={done.duplicatesRemoved.toLocaleString()} /><Fact name="Files organized" value={done.filesOrganised.toLocaleString()} /></ul></section>}
-    {canMeasure && ping && <section aria-label="Known storage locations"><h2 className="org-section">Known storage locations</h2>
+    {canMeasure && ping && <section aria-label="Space other apps use"><h2 className="org-section">Space other apps use</h2>
       {insightsError && <p className="org-fact err" role="alert">Couldn’t measure them. {insightsError}</p>}
       {!insights && !insightsError && <Busy className="op-wait">Measuring. Large folders take longer…</Busy>}
-      {insights && <InsightRows summary={insights} os={ping.os} canPreview={hasCommand(ping, "space_insights_preview")} busy={flow.busy}
-        onPreview={(id) => { void flow.preview(() => api.spaceInsightsPreview({ ids: [id] })); }} />}
+      {insights && <InsightRows summary={insights} />}
+      {insights?.supported && <p className="org-fact">Clean looks through these places and offers what is safe to remove. <button type="button" className="org-link" onClick={() => go("overview")}>Open Clean</button></p>}
     </section>}
     <div className="org-foot"><p className="org-fact">
       {indexed.length > 0 && `${names(indexed)} ${indexed.length === 1 ? "is" : "are"} indexed. `}{pending.length > 0 && `${names(pending)} ${pending.length === 1 ? "is" : "are"} not. `}

@@ -2,7 +2,7 @@ import { useRef, type KeyboardEvent } from "react";
 import { THEMES, type ThemeId } from "../../data/themes";
 
 /**
- * The seven themes as rows, each with a strip of its own colours.
+ * The seven themes as rows, each with a small sample of its sky and button.
  * A radio group: Tab reaches the chosen theme, arrow keys move the choice.
  */
 export function ThemeCards({ value, onChange, disabled = false }: { value: ThemeId; onChange: (theme: ThemeId) => void; disabled?: boolean }) {
@@ -24,7 +24,7 @@ export function ThemeCards({ value, onChange, disabled = false }: { value: Theme
             className="st-themerow" onClick={() => onChange(theme.id)} onKeyDown={(event) => onKey(event, index)}>
             <i className="st-radio" aria-hidden="true" />
             <span>{theme.name.replace(" – ", ", ")}</span>
-            <span className="st-swatches" aria-hidden="true">{theme.preview.swatches.map((colour) => <i key={colour} style={{ background: colour }} />)}</span>
+            <span className="st-swatches" data-theme={theme.id} aria-hidden="true"><i /></span>
           </button>
         );
       })}

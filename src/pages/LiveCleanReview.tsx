@@ -1,3 +1,4 @@
+import { withLicence } from "../backend/licence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ChevronLeft, XCircle } from "lucide-react";
 import { StateSwitch } from "../components/ui";
@@ -71,7 +72,7 @@ export function LiveCleanReview() {
   const openCategory = openId ? data.categories.find((category) => category.id === openId) : undefined;
   // Inside a category only its own ticked items are cleaned; the list cleans everything ticked.
   const going = openCategory ? openCategory.items.filter((item) => selection.has(item.key)) : chosen;
-  const openCleanup = () => { if (going.length) setConfirming(going); };
+  const openCleanup = () => { if (going.length) withLicence(bytesOf(going), () => setConfirming(going)); };
   // ⌘ + Delete / Ctrl + Delete only opens the confirmation for the current selection; it never removes anything itself.
   useRemoveShortcut(openCleanup, state.page === "review" && ready && !confirming && !hasJob);
   const shownCategories = data.categories.filter((category) => tab === "all" || category.group === tab);

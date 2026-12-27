@@ -6,8 +6,6 @@ import { useKnownScans } from "../backend/knownScans";
 import { cx } from "../lib/cx";
 import { isOrganizePage } from "../lib/navigation";
 import { useApp } from "../state/AppContext";
-import { useCell } from "../state/cell";
-import { duplicatesAsList } from "../state/organizeView";
 import { useGrantedFolders, useScanProgress, useScope, type ScopeApi, type ScopeWorkspace } from "../state/scope";
 
 const files = (count: number) => `${count.toLocaleString()} ${count === 1 ? "file" : "files"}`;
@@ -92,11 +90,10 @@ export function OrganizeHead({ sub }: { sub: string }) {
 /** Files, Duplicates, Rules and Storage: the four parts of Organize. Each tab opens the page it always opened. */
 export function OrganizeTabs() {
   const { state, go } = useApp();
-  const asList = useCell(duplicatesAsList);
-  const dups = state.page === "scan" && state.scanFilter?.focus === "duplicates" && !asList;
+  const dups = state.page === "scan" && state.scanFilter?.focus === "duplicates";
   const tabs: [string, boolean, () => void][] = [
     ["Files", state.page === "scan" && !dups, () => go("scan", null)],
-    ["Duplicates", dups, () => { duplicatesAsList.set(false); go("scan", { focus: "duplicates", sort: "largest" }); }],
+    ["Duplicates", dups, () => go("scan", { focus: "duplicates", sort: "largest" })],
     ["Rules", state.page === "rules", () => go("rules")],
     ["Storage", state.page === "storage", () => go("storage")],
   ];

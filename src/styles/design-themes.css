@@ -1,0 +1,21 @@
+/* The themes of Settings, Appearance. Graphite is the design itself (tokens.css); the others only change the light in the
+   sky and the color of buttons and links, so every screen keeps its layout. Settings' samples use the same rules. */
+.fp-veil{background:var(--glow,none),var(--veil)}
+/* The older palettes in index.css must not reach the new screens. */
+:root[data-theme],.fp-sky [data-theme]{--ink:#f6f6f8;--ink2:var(--ink-dim);--ink3:var(--ink-dim);--bg:var(--sky);--win:transparent;--acc:var(--accent);--onacc:var(--on-accent);--accink:var(--on-accent);--focus:var(--link);--line:rgba(255,255,255,.17);--row-line:var(--line);--row-hover:transparent;--surf:var(--control-quiet);--surf2:var(--control);--surf3:var(--control-on);--sunken:var(--field);--track:var(--line)}
+:root[data-theme="graphite"],.fp-sky [data-theme="graphite"]{--sky:#07090f;--glow:none;--accent:#0a6fe8;--link:#7fbaff;--progress:#2b8bff;--glass-bar:rgba(34,39,54,.82);--glass-panel:rgba(32,36,48,.97)}
+:root[data-theme="midnight"],.fp-sky [data-theme="midnight"]{--sky:#050a1c;--accent:#2b62ea;--link:#8fb4ff;--progress:#4b82ff;--glass-bar:rgba(24,38,78,.82);--glass-panel:rgba(20,30,60,.97);
+  --glow:radial-gradient(90% 80% at 100% 0,rgba(45,98,255,.34),transparent 70%),radial-gradient(80% 90% at 0 100%,rgba(28,60,190,.42),transparent 72%)}
+:root[data-theme="aurora"],.fp-sky [data-theme="aurora"]{--sky:#0b0718;--accent:#7a4be0;--link:#c3abff;--progress:#9a72ff;--glass-bar:rgba(50,36,84,.82);--glass-panel:rgba(38,28,64,.97);
+  --glow:radial-gradient(90% 80% at 100% 0,rgba(150,84,255,.32),transparent 70%),radial-gradient(80% 90% at 0 100%,rgba(66,58,200,.42),transparent 72%)}
+:root[data-theme="emerald"],.fp-sky [data-theme="emerald"]{--sky:#04100d;--accent:#0c7a56;--link:#74e3b5;--progress:#25b881;--glass-bar:rgba(18,54,45,.82);--glass-panel:rgba(16,42,36,.97);
+  --glow:radial-gradient(90% 80% at 100% 0,rgba(28,170,118,.3),transparent 70%),radial-gradient(80% 90% at 0 100%,rgba(10,108,88,.42),transparent 72%)}
+:root[data-theme="cyan"],.fp-sky [data-theme="cyan"]{--sky:#030f16;--accent:#07748f;--link:#6bdcf2;--progress:#1fb6d6;--glass-bar:rgba(16,50,66,.82);--glass-panel:rgba(14,40,54,.97);
+  --glow:radial-gradient(90% 80% at 100% 0,rgba(18,176,214,.3),transparent 70%),radial-gradient(80% 90% at 0 100%,rgba(8,92,140,.44),transparent 72%)}
+:root[data-theme="vicecity"],.fp-sky [data-theme="vicecity"]{--sky:#0d0618;--accent:#c81f82;--link:#74e6ff;--progress:#ff4fb0;--glass-bar:rgba(62,30,82,.82);--glass-panel:rgba(46,24,64,.97);
+  --glow:radial-gradient(80% 70% at 100% 0,rgba(255,60,172,.32),transparent 70%),radial-gradient(70% 60% at 100% 100%,rgba(0,190,230,.24),transparent 70%),radial-gradient(80% 90% at 0 100%,rgba(120,50,220,.42),transparent 72%)}
+:root[data-theme="crimson"],.fp-sky [data-theme="crimson"]{--sky:#10060a;--accent:#c4293a;--link:#ffa19c;--progress:#f24d55;--glass-bar:rgba(66,26,36,.82);--glass-panel:rgba(48,22,30,.97);
+  --glow:radial-gradient(90% 80% at 100% 0,rgba(220,40,56,.3),transparent 70%),radial-gradient(80% 90% at 0 100%,rgba(128,18,44,.44),transparent 72%)}
+.fp-sky .btn.pri{box-shadow:none}
+.fp-sky .settings-win .st-swatches[data-theme]{width:104px;height:34px;border-radius:10px;overflow:hidden;background:var(--glow),var(--sky);box-shadow:inset 0 0 0 1px var(--field-edge);display:flex;align-items:center;justify-content:flex-end;padding:0 9px}
+.fp-sky .settings-win .st-swatches[data-theme] i{width:26px;height:12px;border-radius:6px;background:var(--accent)}

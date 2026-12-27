@@ -44,26 +44,24 @@ await check("BUG-03/04", "Storage is live and never re-indexes by itself", () =>
   return "live controls shown, no automatic scans";
 }));
 
-await check("STORAGE-PREVIEW", "Known-space cleanup requires an explicit preview", () => use("/?page=storage", {
+await check("STORAGE-PREVIEW", "Space other apps use: explained, places that aren't here left out, and Clean does the cleaning", () => use("/?page=storage", {
   overrides: {
     app_ping: { commands: ["storage_volumes", "space_insights", "space_insights_preview"] },
     storage_volumes: { supported: true, volumes: [] },
     space_insights: { supported: true, measuredAt: "2026-12-16T00:00:00Z", measuredBytes: 100, complete: true, items: [
       { id: "user-caches", label: "User cache", location: "~/Library/Caches", status: "measured", bytes: 100, fileCount: 1, sizeBasis: "allocated" },
+      { id: "xcode-archives", label: "Xcode Archives", location: "~/Library/Developer/Xcode/Archives", status: "unavailable", sizeBasis: "allocated", note: "This location does not exist." },
+      { id: "ios-backups", label: "iPhone and iPad backups", location: "~/Library/Application Support/MobileSync/Backup", status: "unavailable", sizeBasis: "allocated", note: "Access to this location is restricted." },
     ] },
-    space_insights_preview: { planId: "plan-e2e", kind: "cleanup", title: "Review cached file", actions: [
-      { actionId: "a1", action: "trash", fileId: "f1", name: "cache.tmp", from: "/Users/example/Library/Caches/cache.tmp", sizeBytes: 100 },
-    ], actionCount: 1, conflictCount: 0, totalBytes: 100, needsReplaceConfirmation: false, createdAt: "2026-12-16T00:00:00Z", expiresAt: "2099-12-16T00:00:00Z" },
   },
 }, async (page) => {
   await page.getByText("User cache").waitFor();
-  await page.getByRole("button", { name: "Preview User cache" }).click();
-  await page.getByText("Move 1 file to Trash?").waitFor();
-  await page.getByText("cache.tmp").waitFor();
-  const invoked = await calls(page);
-  expect(invoked.some((c) => c.cmd === "space_insights_preview" && c.req?.ids?.[0] === "user-caches"), "preview request missing");
-  expect(!invoked.some((c) => c.cmd === "operation_apply" || c.cmd === "files_scan"), "preview unexpectedly applied or scanned files");
-  return "selected cache was previewed; nothing applied";
+  const seen = await text(page);
+  expect(/Files apps keep to start faster/.test(seen) && !/Xcode Archives/.test(seen) && /iPhone and iPad backups.*No access/.test(seen), `says “${seen.slice(0, 600)}”`);
+  await page.getByRole("button", { name: "Open Clean" }).click();
+  await page.waitForTimeout(400);
+  expect(/page=overview/.test(page.url()), "Open Clean stayed here");
+  expect(!(await calls(page)).some((c) => c.cmd === "operation_apply" || c.cmd === "files_scan"), "something ran by itself");
 }));
 
 await check("BUG-05", "To organize: chip, button and preview show the same count", () => use("/?page=scan&show=organise", { overrides: PLANS }, async (page) => {
@@ -109,15 +107,13 @@ await check("BUG-10", "Device details values wrap instead of clipping", () => us
 
 await check("BUG-11", "Selection bar leaves room for the last rows", () => use("/?page=scan", {}, async (page) => {
   await chooseEntireComputer(page);
-  await page.locator(".scn-chip", { hasText: "Duplicates" }).click();
-  await page.waitForTimeout(1200);
-  await page.getByRole("checkbox", { name: /^Select backup \(1\)/ }).click();
+  await page.locator(".scn-row input").first().click();
   await page.waitForTimeout(400);
   // The bar sits below the list, so the last row must end above it once the list is scrolled to the end.
   const gap = await page.locator(".org-pane:not([hidden]) .org-list").first().evaluate((el) => {
     el.scrollTop = el.scrollHeight;
     const bar = document.querySelector(".org-pane:not([hidden]) .org-foot").getBoundingClientRect();
-    return bar.top - Math.min(el.lastElementChild.getBoundingClientRect().bottom, Infinity);
+    return bar.top - el.lastElementChild.getBoundingClientRect().bottom;
   });
   expect(gap >= 0, `last row runs ${-gap}px under the bar`);
 }));
@@ -183,13 +179,12 @@ await check("REG-03", "Transfers tabs switch and Send starts the 6-step flow", (
 
 await check("REG-04", "Clean up chips, Type dropdown, All files and back link work", () => use("/?page=scan", {}, async (page) => {
   await chooseEntireComputer(page);
-  for (const chip of ["To organize", "Duplicates", "Large"]) {
+  for (const chip of ["To organize", "Large"]) {
     await page.locator(".scn-chip", { hasText: chip }).click(); await page.waitForTimeout(500);
     expect((await page.locator(".scn-chip.on").innerText()).includes(chip), `${chip} chip not active`);
   }
   await page.locator(".scn-chip", { hasText: "All files" }).click(); await page.waitForTimeout(400);
   expect((await page.locator(".scn-chip.on").innerText()).includes("All files"), "All files didn't clear the filter");
-  await page.getByRole("button", { name: /^Filter/ }).click(); await page.waitForTimeout(400);
   await page.locator("#scn-type").selectOption("image"); await page.waitForTimeout(500);
   expect(await page.locator("#scn-type").inputValue() === "image", "Type filter not applied");
   await page.locator(".scope-back").click(); await page.waitForTimeout(500);
@@ -253,7 +248,7 @@ await check("ORG-01", "Bug 1: with a search, exactly the matching files of a lon
   await page.getByLabel("Search files").fill("report");
   const want = LONG.filter((a) => a.name.includes("report")).map((a) => a.actionId);
   await page.getByRole("button", { name: `Organize ${want.length} Files…` }).click();
-  await page.getByText(`Move ${want.length} files into folders?`).waitFor();
+  await page.getByText(`Move ${want.length} files to Documents?`).waitFor();
   await page.getByRole("button", { name: `Move ${want.length} Files` }).click();
   await page.waitForTimeout(400);
   const made = await calls(page);
@@ -339,46 +334,32 @@ await check("ORG-16", "Bug 16: no “Deleted” message when deleting a rule fai
   expect(!/Deleted PDF/.test(await text(page)), "claims it was deleted");
 }));
 
-await check("ORG-17", "Bug 17: a failed or stopped duplicate check says so, on both Duplicates views", async () => {
+await check("ORG-17", "Bug 17: a failed or stopped duplicate check says so", async () => {
   const respond = `(cmd) => cmd === "duplicates_list" ? { items: [], groupCount: 0, fileCount: 0, recoverableBytes: 0, checked: false, contextCounts: [], keptGroupCount: 0, smallGroupCount: 0 } : cmd === "duplicates_find" ? { operationId: "op-dup" } : cmd === "duplicates_check_status" ? null : undefined`;
-  const end = (page, status, error) => emit(page, "op://completed", { operationId: "op-dup", status, succeeded: 0, failed: 0, skipped: 0, detail: "", ...(error ? { error } : {}) });
-  await use("/?page=scan&show=duplicates", { respond }, async (page) => {
-    await chooseEntireComputer(page);
-    await page.getByText(/Comparing files/).waitFor();
-    await end(page, "failed", { code: "E_DISK_FULL", message: "The disk is full.", retryable: true });
-    await page.getByText(/check for duplicates failed. The disk is full/).waitFor();
-  });
-  await use("/?page=scan", { respond }, async (page) => {
-    await chooseEntireComputer(page);
-    await page.locator(".scn-chip", { hasText: "Duplicates" }).click();
-    await page.getByRole("button", { name: "Check for Duplicates" }).click();
-    await page.waitForTimeout(300);
-    await end(page, "cancelled");
-    await page.getByText(/stopped before it finished/).waitFor();
-  });
+  for (const [status, error, says] of [["failed", { code: "E_DISK_FULL", message: "The disk is full.", retryable: true }, /check for duplicates failed. The disk is full/], ["cancelled", null, /stopped before it finished/]]) {
+    await use("/?page=scan&show=duplicates", { respond }, async (page) => {
+      await chooseEntireComputer(page);
+      await page.getByText(/Comparing files/).waitFor();
+      await emit(page, "op://completed", { operationId: "op-dup", status, succeeded: 0, failed: 0, skipped: 0, detail: "", ...(error ? { error } : {}) });
+      await page.getByText(says).waitFor();
+    });
+  }
 });
 
-await check("ORG-18", "Bug 18: one copy of each file can never be ticked", async () => {
-  await use("/?page=scan", {}, async (page) => {
-    await chooseEntireComputer(page);
-    await page.locator(".scn-chip", { hasText: "Duplicates" }).click();
-    await page.waitForTimeout(600);
-    await page.getByRole("checkbox", { name: "Select IMG_4021 (1).HEIC" }).check();
-    expect(await page.getByRole("checkbox", { name: "Select IMG_4021.HEIC" }).isDisabled(), "the last copy can be ticked");
-    await page.getByRole("button", { name: "Select Every Extra Copy" }).click();
-    const groups = await page.locator(".scn-group").evaluateAll((all) => all.map((group) => { const boxes = [...group.querySelectorAll("input[type=checkbox]")]; return [boxes.length, boxes.filter((box) => box.checked).length]; }));
-    expect(groups.length && groups.every(([copies, ticked]) => ticked === copies - 1), `ticked ${JSON.stringify(groups)}`);
-  });
-  await use("/?page=scan&show=duplicates", {}, async (page) => {
-    await chooseEntireComputer(page);
-    const boxes = await page.locator(".dup-panel input[type=checkbox]").evaluateAll((all) => all.map((box) => [box.checked, box.disabled]));
-    expect(boxes.filter(([on]) => !on).length === 1 && boxes.every(([on, off]) => on || off), `copies ${JSON.stringify(boxes)}`);
-  });
-});
+await check("ORG-18", "Bug 18: one copy of each file can never be ticked, not even with Select All", () => use("/?page=scan&show=duplicates", {}, async (page) => {
+  await chooseEntireComputer(page);
+  await page.locator(".dup-page").getByRole("button", { name: "Select All", exact: true }).click();
+  const row = page.locator('.dup-page .scn-row[aria-label="Educational Testimonials.pdf"]');
+  await row.locator(".scn-line").click();
+  const boxes = await row.locator("input[type=checkbox]").evaluateAll((all) => all.map((box) => [box.checked, box.disabled]));
+  expect(boxes.length === 3 && boxes.filter(([on]) => !on).length === 1 && boxes.every(([on, off]) => on || off), `copies ${JSON.stringify(boxes)}`);
+  await page.locator(".dup-page").getByRole("button", { name: "Deselect All" }).click();
+  expect(!(await row.locator("input:checked").count()) && await page.getByRole("button", { name: "Tick Copies to Remove" }).isDisabled(), "something is still ticked");
+}));
 
 await check("ORG-20", "Bug 20: Esc in Settings keeps the files ticked in Organize; Esc in Organize clears them", () => use("/?page=scan", {}, async (page) => {
   await chooseEntireComputer(page);
-  await page.getByRole("checkbox", { name: /^Select / }).first().check();
+  await page.locator(".scn-row input").first().click();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.waitForTimeout(500);
   await page.keyboard.press("Escape");
@@ -436,7 +417,7 @@ await check("ORG-31", "A move that leaves files behind names them with the reaso
   const after = await brain();
   expect(!after.live && after.bad, `brain after a partial move ${JSON.stringify(after)}`);
   await page.getByRole("button", { name: "Try Again" }).click();
-  await page.getByText(/^Move 1 file into folders/).waitFor();
+  await page.getByText("Move 1 file to Documents?").waitFor();
   await resetCalls(page);
   await page.getByRole("button", { name: "Move 1 File" }).click();
   await page.waitForTimeout(300);
@@ -494,15 +475,15 @@ await check("ORG-34", "Cmd+Delete opens the preview for the ticked files, also r
     await page.keyboard.press("Meta+Backspace");
     await page.waitForTimeout(300);
     expect(!(await calls(page)).some((c) => c.cmd === "cleanup_preview"), "a preview opened with nothing ticked");
-    const box = page.getByRole("checkbox", { name: /^Select / }).first();
-    await box.check();
+    const box = page.locator(".scn-row input").first();
+    await box.click();
     await box.focus();
     await page.keyboard.press("Meta+Backspace");
     await only(page, "cleanup_preview");
   });
   await use("/?page=scan&show=duplicates", { overrides: PLANS }, async (page) => {
     await chooseEntireComputer(page);
-    await page.getByRole("button", { name: /^Review [0-9]+ for/ }).waitFor();
+    await page.getByRole("button", { name: /^Review [0-9]+ Cop/ }).waitFor();
     await page.keyboard.press("Meta+Backspace");
     await only(page, "duplicates_preview");
   });
@@ -535,35 +516,73 @@ await check("ORG-36", "Storage is a real page of Organize, in a build too", () =
   expect(!/future release|isn’t available/.test(await text(page)), "says Storage comes later");
 }));
 
-await check("ORG-37", "A tick on a rebuildable folder stays when the list arrives again after a rescan", () => use("/?page=scan", { overrides: PLANS,
-  respond: `(() => { let lists = 0; return async (cmd) => {
-    if (cmd === "files_scan") return { operationId: "op-scan" };
-    if (cmd === "regenerable_folders_list" && ++lists > window.__HOLD_AFTER__) await new Promise((arrive) => { window.__LATE__ = arrive; });
-  }; })()` }, async (page) => {
-  await page.evaluate(() => { window.__HOLD_AFTER__ = Infinity; });
+await check("ORG-37", "Ticked files go to their type's folder unless another place is chosen; the Trash is never the default", () => use("/?page=scan", { overrides: PLANS }, async (page) => {
   await chooseEntireComputer(page);
-  await page.locator(".org-tabs").getByRole("button", { name: "Duplicates" }).click();
-  await page.getByRole("tab", { name: /^Rebuildable/ }).click();
-  await page.getByRole("checkbox", { name: "Select node_modules in web" }).waitFor();
-  await page.locator(".org-tabs").getByRole("button", { name: "Files" }).click();
-  await page.getByRole("button", { name: "Rescan" }).first().click();
-  await page.waitForTimeout(400);
-  // The new scan is in, its list of folders isn't yet.
-  const before = await page.evaluate(() => { window.__HOLD_AFTER__ = 0; return window.__E2E.calls.filter((call) => call.cmd === "regenerable_folders_list").at(-1).req.scanId; });
-  const summary = await page.evaluate(() => Object.values(window.__FP_FIXTURES__).flatMap((value) => [value?.items, value?.folders, value?.scans, value].flat()).find((item) => item?.scanId && item.filesScanned !== undefined));
-  await emit(page, "scan://completed", { operationId: "op-scan", skippedEntries: 0, summary: { ...summary, scanId: "scan-new" } });
-  await page.waitForFunction(() => window.__LATE__);
-  await page.locator(".org-tabs").getByRole("button", { name: "Duplicates" }).click();
-  await page.getByRole("checkbox", { name: "Select node_modules in web" }).check();
-  await page.evaluate(() => window.__LATE__());
-  await page.waitForTimeout(400);
-  expect(await page.getByRole("checkbox", { name: "Select node_modules in web" }).isChecked(), "the late list took the tick away");
-  await page.getByRole("button", { name: "Review 1 for Removal…" }).click();
-  await page.waitForTimeout(300);
-  const asked = (await calls(page)).filter((call) => call.cmd === "regenerable_folders_preview").at(-1)?.req;
-  expect(asked?.scanId === "scan-new" && asked.scanId !== before && asked.folderPaths.join() === "web/node_modules", `previewed ${JSON.stringify(asked)}`);
+  await page.locator(".scn-row input").first().click();
+  const to = page.getByRole("region", { name: "Selected files" }).locator("select");
+  expect(await to.inputValue() === "type", `the default is ${await to.inputValue()}`);
+  await resetCalls(page);
+  await page.getByRole("button", { name: "Move to Documents…" }).click();
+  await page.getByText("Move 1 file to Documents?").waitFor();
+  const made = await calls(page);
+  expect(made.filter((c) => c.cmd === "categorize_preview").length === 1 && !made.some((c) => c.cmd === "cleanup_preview" || c.cmd.startsWith("operation_apply")), "the wrong preview was asked for");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await to.selectOption("trash");
+  await resetCalls(page);
+  await page.getByRole("button", { name: "Move to Trash…" }).click();
+  await page.waitForTimeout(500);
+  expect((await calls(page)).find((c) => c.cmd === "cleanup_preview")?.req.action === "trash", "the Trash wasn't asked for");
 }));
 
+await check("ORG-39", "Select all takes every matching file, not only the rows shown, and can be taken back", () => use("/?page=scan", { overrides: PLANS, respond: `(() => {
+  const all = Array.from({ length: 1200 }, (_, i) => ({ id: "n" + i, name: "Song " + i + ".mp3", relPath: "Song " + i + ".mp3", location: ["Downloads"], path: "/Users/alex/Downloads/Song " + i + ".mp3", fileKind: "audio", sizeBytes: 1000, modifiedAt: "2026-12-01T00:00:00Z", hidden: false, placeholder: false, symlink: false }));
+  return (cmd, args) => { if (cmd !== "files_list") return undefined;
+    const from = Number(args.req.cursor ?? 0), limit = args.req.limit ?? 100, next = from + limit;
+    return { items: all.slice(from, next), totalCount: all.length, totalBytes: 1200000, ...(next < all.length ? { nextCursor: String(next) } : {}) }; };
+})()` }, async (page) => {
+  await chooseEntireComputer(page);
+  const foot = page.getByRole("region", { name: "Selected files" });
+  await page.getByRole("checkbox", { name: /^Select all/ }).click();
+  await foot.getByText(/^1,200 files/).waitFor();
+  expect(await foot.getByRole("button", { name: "Move to Audio…" }).isVisible(), `the foot says “${await foot.innerText()}”`);
+  await page.getByRole("button", { name: "Deselect All" }).click();
+  expect(!(await foot.count()) && !(await page.locator(".scn-row input:checked").count()), "something is still ticked");
+}));
+
+await check("ORG-40", "The filters stay in view when the list is scrolled down", () => use("/?page=scan", {}, async (page) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await chooseEntireComputer(page);
+  const list = page.locator(".org-pane:not([hidden]) .org-list").first();
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.getByRole("button", { name: /^Filter/ }).click();
+  const box = await page.getByLabel("Minimum size in MB").boundingBox();
+  expect(box && box.y > 0 && box.y + box.height < 640, `the filters are at ${JSON.stringify(box)}`);
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(JSON.stringify(await page.getByLabel("Minimum size in MB").boundingBox()) === JSON.stringify(box), "the filters scrolled away");
+}));
+
+await check("ORG-41", "Copies in code projects are listed for information only: no tick box, not in Select All, nothing to recover", () => use("/?page=scan&show=duplicates", { respond: `(cmd) => {
+  if (cmd !== "duplicates_list") return undefined;
+  const real = window.__FP_FIXTURES__.duplicates_list, [first] = real.items;
+  const project = { ...first, groupId: "dup-project", context: "project", confidence: "keep", preselect: false, kept: false, recoverableBytes: 0, reason: "2 copies of logo.png in 2 different code projects",
+    files: first.files.map((file, index) => ({ ...file, id: "project-" + index, name: "logo.png" })) };
+  return { ...real, checked: true, nextCursor: undefined, items: [{ ...first, context: "user", kept: false }, project] };
+}` }, async (page) => {
+  await chooseEntireComputer(page);
+  await page.getByLabel("Files on show").selectOption("all");
+  const row = page.getByRole("listitem", { name: "logo.png" });
+  await row.waitFor();
+  expect(/part of a code project/.test(await row.innerText()) && /Stays/.test(await row.innerText()), "the project group doesn't say it stays");
+  await row.getByRole("button").first().click();
+  expect(!(await row.getByRole("checkbox").count()) && !(await row.getByRole("button", { name: /Keep Every Copy/ }).count()), "a project copy can be ticked");
+  expect(/leaves them alone/.test(await row.innerText()), "no reason given");
+  await page.locator(".dup-page").getByRole("button", { name: "Deselect All" }).click();
+  await page.getByRole("checkbox", { name: "Select all 1 extra copy" }).check();
+  await page.getByRole("button", { name: /^Review \d+ Cop/ }).click();
+  await page.waitForFunction(() => window.__E2E.calls.some((call) => call.cmd === "duplicates_preview"));
+  const [sent] = (await calls(page)).filter((call) => call.cmd === "duplicates_preview");
+  expect(!JSON.stringify(sent).includes("project-"), "a project copy was sent for removal");
+}));
 await check("ORG-38", "A copy the person wants to keep isn't ticked again when a duplicate list loads again", () => use("/?page=scan&show=duplicates", {}, async (page) => {
   await chooseEntireComputer(page);
   const row = (name) => page.locator(`.dup-page .scn-row[aria-label="${name}"]`);
@@ -573,7 +592,9 @@ await check("ORG-38", "A copy the person wants to keep isn't ticked again when a
   expect(/removing 1/.test(await row("Educational Testimonials.pdf").innerText()), "the group doesn't say it removes one now");
   await open("IMG_4021.HEIC");
   const lists = async () => (await calls(page)).filter((call) => call.cmd === "duplicates_list").length, asked = await lists();
-  await row("IMG_4021.HEIC").getByRole("button", { name: "Keep All Copies" }).click();
+  await row("IMG_4021.HEIC").getByRole("button", { name: "Keep Every Copy…" }).click();
+  expect(!(await calls(page)).some((call) => call.cmd === "duplicates_keep"), "kept without asking");
+  await row("IMG_4021.HEIC").getByRole("button", { name: "Keep Them All" }).click();
   await page.waitForTimeout(500);
   expect(await lists() > asked, "the list wasn't loaded again");
   expect(/removing 1/.test(await row("Educational Testimonials.pdf").innerText()), "the unticked copy was ticked for removal again");
@@ -581,11 +602,11 @@ await check("ORG-38", "A copy the person wants to keep isn't ticked again when a
   const folders = page.getByRole("tab", { name: /^Folders/ });
   await folders.click();
   await page.locator(".dup-page input:checked").first().uncheck();
-  expect(await page.getByRole("button", { name: "Review for Removal" }).isDisabled(), "a folder is still going to be removed");
+  expect(await page.getByRole("button", { name: "Tick Folders to Remove" }).isDisabled(), "a folder is still going to be removed");
   await page.getByRole("tab", { name: /^Files/ }).click();
   await folders.click();
   await page.waitForTimeout(500);
-  expect(await page.getByRole("button", { name: "Review for Removal" }).isDisabled(), "the folder was ticked for removal again");
+  expect(await page.getByRole("button", { name: "Tick Folders to Remove" }).isDisabled(), "the folder was ticked for removal again");
 }));
 
 await browser.close();

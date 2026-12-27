@@ -34,7 +34,7 @@ test("volume list shows all mounts and distinguishes unavailable values", async 
   }
 });
 
-test("known-space rows distinguish partial, unavailable and measurement-only locations", async () => {
+test("known-space rows distinguish partial, unavailable and missing locations", async () => {
   globalThis.window = { location: { search: "" }, __TAURI_INTERNALS__: {} };
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };
   const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
@@ -45,15 +45,13 @@ test("known-space rows distinguish partial, unavailable and measurement-only loc
       items: [
         { id: "user-caches", label: "Cache", location: "~/.cache", status: "partial", bytes: 100, fileCount: 2, sizeBasis: "allocated" },
         { id: "ios-backups", label: "Backups", location: "~/Backups", status: "unavailable", fileCount: 0, sizeBasis: "allocated" },
+        { id: "gradle", label: "Gradle", location: "~/.gradle", status: "unavailable", note: "This folder does not exist", fileCount: 0, sizeBasis: "allocated" },
       ],
     };
-    const html = renderToStaticMarkup(React.createElement(InsightRows, { summary, os: "linux", canPreview: true, busy: false, onPreview() {} }));
-    assert.match(html, /At least 100 B/);
-    assert.match(html, /Unavailable/);
-    assert.match(html, /Preview…/);
-    assert.match(html, /Measurement only/);
-    assert.match(html, /not guaranteed reclaimed space/);
-    assert.match(html, /Some locations are incomplete or unavailable/);
+    const html = renderToStaticMarkup(React.createElement(InsightRows, { summary }));
+    assert.match(html, /Over 100 B/);
+    assert.match(html, /Backups.*No access/);
+    assert.doesNotMatch(html, /Gradle/);
   } finally {
     await server.close();
     delete globalThis.window;

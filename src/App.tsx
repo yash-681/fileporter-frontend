@@ -11,6 +11,7 @@ import { PageHeader, SpecPanel } from "./components/PageChrome";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
 import { TopNav } from "./components/TopNav";
+import { UnlockDialog } from "./components/UnlockDialog";
 import { UnsavedSettingsDialog } from "./components/UnsavedSettingsDialog";
 import { SharingOverlays } from "./components/SharingOverlays";
 import { FutureChip } from "./components/ui";
@@ -25,6 +26,7 @@ import "./styles/design-apps.css";
 import "./styles/design-organize.css";
 import "./styles/design-transfer.css";
 import "./styles/design-history.css";
+import "./styles/design-themes.css";
 import { SAMPLE_DUPLICATES, SAMPLE_RULES, SHOW_FUTURE } from "./config";
 import { applyTheme } from "./data/themes";
 import { requestRemoveSelected } from "./lib/removeShortcut";
@@ -279,6 +281,7 @@ function Shell() {
           </div>
           <ModalHost />
           <UnsavedSettingsDialog />
+          {isDesktop() && <UnlockDialog />}
           {isDesktop() && <SharingOverlays />}
           <Toasts />
           <div className="sr" aria-live="polite">

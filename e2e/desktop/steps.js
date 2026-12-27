@@ -3,8 +3,8 @@
 (() => {
   if (window.__FP_STEPS__) return;
   window.__FP_STEPS__ = true;
-  // Start like a new user: nothing remembered from an earlier run.
-  if (!sessionStorage.getItem("fp-e2e")) { localStorage.clear(); if (window.__FP_E2E__?.role !== "setup") localStorage.setItem("fileporter.setup.v1", "done"); sessionStorage.setItem("fp-e2e", "1"); location.reload(); return; }
+  // Start like a new user: nothing remembered from an earlier run. The restart in the middle of setup must remember.
+  if (!sessionStorage.getItem("fp-e2e") && !(window.__FP_E2E__?.role === "setup" && localStorage.getItem("fp-e2e-began"))) { localStorage.clear(); localStorage.setItem("fp-e2e-began", "1"); if (window.__FP_E2E__?.role !== "setup") localStorage.setItem("fileporter.setup.v1", "done"); sessionStorage.setItem("fp-e2e", "1"); location.reload(); return; }
   const CFG = window.__FP_E2E__ || {};
   const emit = (event, payload) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event, payload });
   const log = (text) => emit("e2e://log", text).catch(() => {});
@@ -138,6 +138,9 @@
     await disk(`${name}-undone`);
     expect(undone === "Undone", `undo ended with “${undone}”: ${norm(dialog()?.textContent).slice(0, 300)}`);
     await click("Done", { root: dialog });
+    // What the button promised is what happened: a folder on two lists once made it one too many.
+    const number = (text) => /\d[\d,]*(?= items?\b)/i.exec(text)?.[0];
+    expect(number(button) && number(button) === number(lead), `the button said “${button}”, the result “${lead}”`);
     return `“${button}”, ${lead}`;
   }
   /** Leaves the plan screens of Organize, back to the file list. */
@@ -167,7 +170,7 @@
     await rescan();
     await click("Duplicates", { root: () => all(".org-tabs")[0] });
     await click(/^Files/, { root: () => all(".scn-chips")[0], ms: 20000 }); // it opens where it was left
-    await until(() => find(/^Review \d+ for Trash…$/), "the copies", 40000);
+    await until(() => find(/^Review \d+ Cop(y|ies)…$/), "the copies", 40000);
     if (section) await click(section, { root: () => all(".scn-chips")[0] });
   }
   /** Approves the plan on screen, looks at the disk, undoes it from the result, and looks again. */
@@ -244,11 +247,33 @@
       await undoFromResult("organize");
       return `${done}. ${facts}`;
     });
+    await step("Move one song to the Audio folder, the default, and undo", async () => {
+      await files();
+      await chip("All files");
+      await tick("Select song.mp3");
+      await click("Move to Audio…");
+      await title("Move 1 file to Audio?", 20000);
+      await click("Move 1 File");
+      const done = await title(/^1 file moved|^Nothing was/, 30000);
+      await disk("song-to-audio");
+      await undoFromResult("song-to-audio");
+      return done;
+    });
+    await step("Select all, then deselect all", async () => {
+      await files();
+      await chip("All files");
+      await tick(/^Select all [\d,]+ files$/);
+      const says = norm((await until(() => all("[aria-label='Selected files'] b")[0], "the number of files", 20000)).textContent);
+      await click("Deselect All");
+      expect(!all("[aria-label='Selected files']").length && !all(".scn-row input:checked").length, "something is still ticked");
+      return says;
+    });
     await step("Trash one file from the file list and undo", async () => {
       await files();
       await chip("All files");
       await tick("Select song.mp3");
-      await click("Preview…");
+      await fill("#scn-action", "trash");
+      await click("Move to Trash…");
       await title("Move 1 file to Trash?", 20000);
       await click("Move 1 File to Trash");
       const done = await title(/^1 file moved to|^Nothing was/, 30000);
@@ -280,19 +305,34 @@
     });
     await step("Duplicates: remove the extra copies and undo", async () => {
       await duplicates();
-      await click(/^Review \d+ for Trash…$/);
+      await click(/^Review \d+ Cop(y|ies)…$/);
       return approve("dup-files", /^Move \d+ cop(y|ies) to Trash\?$/, /^Move \d+ Cop(y|ies) to Trash$/, /^\d+ cop(y|ies) moved to Trash$/);
     });
     await step("Duplicates: remove an identical folder and undo", async () => {
       await duplicates(/^Folders/);
-      await click("Review 1 for Removal…", { ms: 20000 });
+      await click("Review 1 Folder…", { ms: 20000 });
       return approve("dup-folder", "Move 1 folder to Trash?", "Move 1 Folder to Trash", /^1 folder moved to Trash$/);
     });
-    await step("Duplicates: remove a rebuildable folder and undo", async () => {
-      await duplicates(/^Rebuildable/);
-      await tick("Select node_modules in webapp");
-      await click("Review 1 for Removal…");
-      return approve("rebuildable", "Move 1 folder to Trash?", "Move 1 Folder to Trash", /^1 folder moved to Trash$/);
+    await step("Duplicates: keep every copy asks first, can be seen and taken back", async () => {
+      await duplicates();
+      const groups = () => all(".dup-page .scn-row").length, before = groups();
+      const name = norm(all(".dup-page .scn-row .org-row-text b")[0].textContent);
+      if (!find("Keep Every Copy…")) all(".dup-page .scn-row .scn-line")[0].click();
+      await click("Keep Every Copy…");
+      expect(!calls.duplicates_keep && groups() === before, "it was kept without asking");
+      await click("Keep Them All");
+      await until(() => groups() === before - 1, "the group to leave the list");
+      await click("Check Again");
+      await until(() => find("Show It"), "the line about the kept file", 30000);
+      expect(groups() === before - 1, "Check Again brought the kept file back");
+      await click("Show It");
+      await until(() => groups() === 1 && norm(all(".dup-page .scn-row .org-row-text b")[0].textContent) === name, "the kept file");
+      if (!find("Suggest It Again")) all(".dup-page .scn-row .scn-line")[0].click();
+      await click("Suggest It Again");
+      await until(() => !groups(), "the list of kept files to empty");
+      await click("Back to Duplicates");
+      await until(() => groups() === before, "the file to be suggested again");
+      return `${name}: ${before} groups, ${before - 1} while kept, ${before} again`;
     });
     await step("Make a rule, run it and undo", async () => {
       await rescan();
@@ -387,6 +427,40 @@
       await click("Close settings");
       return `rows: ${seen.join(", ")}`;
     });
+    await step("Every setting waits for Save, and is still there after it", async () => {
+      const open = async (part) => { if (!all(".st-nav").length) await click("Settings"); await click(part, { root: () => all(".st-nav")[0] }); await sleep(250); };
+      const get = () => window.__TAURI_INTERNALS__.invoke("settings_get");
+      const save = async () => { await click("Save Changes"); await until(() => !find("Save Changes") && !find("Saving…"), "the settings to be saved"); };
+      const first = await get(), changed = [];
+      const toggle = async (name) => { const el = await until(() => all("[role=switch]").find((b) => label(b) === name || b.id === name), name); const was = el.getAttribute("aria-checked"); el.click(); await sleep(150); expect(el.getAttribute("aria-checked") !== was, `${name} doesn't switch`); changed.push(name); };
+      const pick = async (id, choice) => { document.getElementById(id).click(); await click(choice); changed.push(id); };
+      await open("Appearance"); await click(/^Midnight Blue/); await pick("path-mode", "Full path"); await pick("view-size", "Large");
+      expect(document.documentElement.dataset.theme === "midnight" && localStorage.getItem("fileporter.theme") !== "midnight", "the theme doesn't show, or was saved without Save");
+      expect(document.documentElement.dataset.view !== "large", "the view size was saved without Save");
+      await open("Scanning"); await toggle("watch-folders"); await pick("duplicate-action", "Moving to a review folder"); await fill("#dup-exclude-patterns", "*.keepme");
+      await open("Transfers"); await toggle("discoverable"); if (document.getElementById("keep-awake")) await toggle("keep-awake"); await fill("#upload-limit", "5");
+      await open("Folder access"); await toggle("junk-nudge");
+      expect(JSON.stringify(await get()) === JSON.stringify(first) && !(await window.__TAURI_INTERNALS__.invoke("junk_index_status")).nudgeEnabled, "something was saved before Save");
+      await save();
+      const now = await get(), wrong = [];
+      if (now.pathDisplayMode !== "full") wrong.push("path"); if (now.watchFolders === first.watchFolders) wrong.push("watch"); if (now.defaultDuplicateAction !== "moveToReview") wrong.push("duplicates");
+      if (now.duplicateExclusions?.patterns?.join() !== "*.keepme") wrong.push("names"); if (now.discoverable === first.discoverable) wrong.push("visible"); if (!now.bandwidthLimitKbps) wrong.push("speed");
+      if (!(await window.__TAURI_INTERNALS__.invoke("junk_index_status")).nudgeEnabled) wrong.push("reminder");
+      if (localStorage.getItem("fileporter.theme") !== "midnight" || document.documentElement.dataset.view !== "large") wrong.push("theme or view size");
+      expect(!wrong.length, `not saved: ${wrong.join()}`);
+      await click("Close settings");
+      await files(); await chip("All files");
+      await until(() => all(".scn-row .file-preview").length && /\/Downloads/.test(norm(all(".scn-row")[0].textContent)), "large rows with full locations");
+      await emit("e2e://shot", "midnight-large");
+      await duplicates();
+      expect(document.getElementById("dup-action").value === "moveToReview", "Duplicates doesn't use the chosen way");
+      // Back to how it was, for the steps after this one.
+      await open("Appearance"); await click(/^Graphite Dark/); await pick("path-mode", "Friendly labels"); await pick("view-size", "Medium");
+      await open("Scanning"); await toggle("watch-folders"); await pick("duplicate-action", /^Moving to the/); await fill("#dup-exclude-patterns", "");
+      await open("Transfers"); await toggle("discoverable"); if (document.getElementById("keep-awake")) await toggle("keep-awake"); await fill("#upload-limit", "");
+      await open("Folder access"); await toggle("junk-nudge"); await save(); await click("Close settings");
+      return `${changed.length / 2} settings`;
+    });
     await step("History", async () => {
       await tab("History");
       await until(() => all(".history-row").length, "entries", 20000);
@@ -452,6 +526,15 @@
     const waits = (name) => until(() => /Waiting for you/.test(row(name)?.textContent ?? ""), `“${name}” to wait for me`, 12000);
     const status = () => window.__TAURI_INTERNALS__.invoke("startup_status");
     if ((await status()).fullDiskAccess === "restricted") {
+      await title("What should we call you?", 10000);
+      await emit("e2e://shot", "setup-name");
+      await fill("#setup-name", "Alex");
+      await click("Continue");
+      await title(/^Hi Alex, ?welcome to FilePorter$/, 5000);
+      await sleep(1800);
+      await emit("e2e://shot", "setup-hello");
+      expect(!calls.computer_access_status && !calls.files_scan, "something was asked for behind the hello");
+      await click("Get Started");
       await title("Setting things up for you", 10000);
       await waits("Getting access to your files");
       await until(() => find("Open System Settings"), "the button");
@@ -475,9 +558,19 @@
       return `${Math.round(performance.now())} ms after the page opened`;
     });
     await emit("e2e://shot", "setup-keychain");
-    await step("It goes on by itself and scans the whole home folder", async () => {
-      await title(/^Scanning$|GB$|MB$|KB$/, 15000);
+    await step("It goes on by itself, but the first scan waits for its button; the total never changes once shown", async () => {
+      await title("Find space you can free up", 15000);
+      const named = (await window.__TAURI_INTERNALS__.invoke("settings_get")).deviceName;
+      expect(named === "Alex", `this computer is called “${named}”`);
+      await sleep(1500);
+      expect(!calls.files_scan, "a scan started by itself");
+      await emit("e2e://shot", "setup-first-scan");
+      const totals = [], watch = setInterval(() => { const t = norm(document.querySelector(".fp-total")?.textContent); if (t && totals.at(-1) !== t) totals.push(t); }, 30);
+      await click("Start Your First Scan");
       await until(() => find("Review results"), "the results", 90000);
+      await sleep(6000);
+      clearInterval(watch);
+      expect(totals.length === 1, `the total went ${totals.join(" → ")}`);
       await sleep(1200);
       const known = Object.values(JSON.parse(localStorage.getItem("fileporter.knownScans.v1") ?? "{}"));
       expect(known.length === 1 && known[0].filesScanned >= CFG.files, `scanned ${JSON.stringify(known.map((k) => [k.folderName, k.filesScanned]))}, the home has ${CFG.files} visible files`);
@@ -506,6 +599,84 @@
     await emit("e2e://report", { steps, errors, covered, calls, waits: [], agent: navigator.userAgent });
   }
 
+  // ---- The paid licence: locked, unlocked with a key, and locked again once the key is taken off ----
+  async function runLicence() {
+    const status = () => window.__TAURI_INTERNALS__.invoke("licence_status");
+    const unlock = () => all("dialog.unlock-dialog")[0];
+    const settings = async () => { await tab("Clean"); await click("Settings"); await click("Licence", { root: () => all(".st-nav")[0] }); };
+    await until(() => all("h1").length, "the app", 40000);
+    await sleep(1200);
+    await disk("start");
+    await step("The free plan scans and shows what could be freed", async () => {
+      const now = await status();
+      expect(now.required && !now.unlocked && now.tier === "scout", JSON.stringify(now));
+      await click("Choose Folders…");
+      await title("What to scan");
+      await click("Add a Folder…");
+      await tick("Scan Downloads");
+      await click("Scan");
+      await until(() => find("Review results"), "the results", 90000);
+      await onlyCategory("Duplicate files");
+      return norm(document.querySelector(".review-bar-go")?.textContent);
+    });
+    await step("Clean Up opens the unlock window and deletes nothing", async () => {
+      await click(/^Clean up/);
+      await until(unlock, "the unlock window");
+      const said = norm(unlock().querySelector("h2").textContent);
+      await emit("e2e://shot", "unlock");
+      await sleep(700);
+      await disk("still-locked");
+      return said;
+    });
+    await step("Organize: moving to the Trash is locked too", async () => {
+      await click("Not Now", { root: unlock });
+      await files();
+      await chip("All files");
+      await tick("Select song.mp3");
+      await fill("#scn-action", "trash");
+      await click("Move to Trash…");
+      await title("Move 1 file to Trash?", 20000);
+      find("Move 1 File to Trash").click();
+      await until(unlock, "the unlock window");
+      await disk("still-locked");
+      await click("Not Now", { root: unlock });
+      const shown = banners();
+      await click(/^(Cancel|Back)$/);
+      await onlyCategory("Duplicate files");
+      await click(/^Clean up/);
+      await until(unlock, "the unlock window");
+      return `the preview says: ${shown.join(" | ")}`;
+    });
+    await step("Going around the window is refused by the engine too", async () => {
+      const refusal = await window.__TAURI_INTERNALS__.invoke("junk_apply", { req: { planId: "none" } }).then(() => null, (e) => e);
+      expect(refusal?.code === "E_LICENCE_REQUIRED", JSON.stringify(refusal));
+      return refusal.message;
+    });
+    await step("A wrong key says so, the right one unlocks and goes on", async () => {
+      await fill(".unlock-dialog input", "WRONG-KEY");
+      await click("Unlock", { root: unlock });
+      await until(() => /isn't known/.test(unlock()?.textContent ?? ""), "what is wrong with the key");
+      await fill(".unlock-dialog input", CFG.key);
+      await click("Unlock", { root: unlock });
+      await title(/^Clean up \d+ items?\?$/);
+      const now = await status();
+      expect(now.unlocked && now.tier === "porter" && now.keyHint === CFG.key.slice(-4), JSON.stringify(now));
+      await click("Cancel", { root: dialog });
+    });
+    await step("Now cleaning works, and can be undone", () => cleanAndUndo("clean", /^Move \d+ Items? to Trash$/));
+    await step("Taking the key off locks it again", async () => {
+      await settings();
+      await until(() => bodyText().includes(`ends in ${CFG.key.slice(-4)}`), "the key");
+      await emit("e2e://shot", "settings-licence");
+      await sleep(700);
+      await click("Remove…");
+      await click("Remove Licence");
+      await until(() => /Scout, the free plan/.test(bodyText()), "the free plan");
+      expect(!(await status()).unlocked, "still unlocked");
+    });
+    await emit("e2e://report", { steps, errors, covered, calls, waits, agent: navigator.userAgent });
+  }
+
   // ---- The other computer: approves the pairing and accepts the files ----
   async function runPeer() {
     await until(() => all("h1").length, "the app", 40000);
@@ -522,7 +693,7 @@
     }
   }
 
-  (CFG.role === "peer" ? runPeer() : CFG.role === "setup" ? runSetup() : CFG.role === "update" ? runUpdate() : runMain()).catch(async (e) => {
+  (CFG.role === "peer" ? runPeer() : CFG.role === "setup" ? runSetup() : CFG.role === "update" ? runUpdate() : CFG.role === "licence" ? runLicence() : runMain()).catch(async (e) => {
     await log(`✘ stopped: ${e.message}`);
     if (CFG.role !== "peer") await emit("e2e://report", { steps: [...steps, { name: "The run itself", status: "fail", detail: e.message, extra: [], ms: 0 }], errors, covered });
   });

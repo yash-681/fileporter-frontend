@@ -17,7 +17,7 @@ export function defaultPreviewSettings(): PreviewSettings {
     pathMode: "friendly",
     conflict: "keepBoth",
     duplicates: "trash",
-    names: { mac: "Yashwant’s MacBook Air", win: "YASHWANT-LAPTOP" },
+    names: { mac: "Alex’s MacBook Air", win: "ALEX-LAPTOP" },
     visible: true,
   };
 }

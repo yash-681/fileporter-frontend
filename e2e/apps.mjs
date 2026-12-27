@@ -71,8 +71,19 @@ await check("A-02", "A loading state shows while apps_list runs", () => use(opti
 
 await check("A-03", "Unknown last-used dates are said plainly", () => use(options(), async (page) => {
   const row = page.locator(".apps-item", { hasText: "Spotify" });
+  expect(!/last use/i.test(await row.innerText()), "a line that says nothing");
+  await page.locator(".apps-sort select").selectOption("used");
   const text = await row.innerText();
-  expect(/last used unknown/i.test(text), `no unknown text: ${text}`);
+  expect(/last use not known/i.test(text), `no unknown text: ${text}`);
+}));
+
+await check("A-03b", "Recently used: open apps first, then the latest; not used for longest is the other way round; unknown is last in both", () => use(options(), async (page) => {
+  const order = async (sort) => { await page.locator(".apps-sort select").selectOption(sort); return (await page.locator(".apps-row-text").allInnerTexts()).map((t) => t.split("\n").pop()); };
+  const days = (t) => /open now/i.test(t) ? -1 : /not known/.test(t) ? null : /today/.test(t) ? 0 : /yesterday/.test(t) ? 1 : /over a year/.test(t) ? 400 : Number(/\d+/.exec(t)[0]) * (/week/.test(t) ? 7 : /month/.test(t) ? 30 : 1);
+  for (const [sort, dir] of [["used", 1], ["unused", -1]]) {
+    const all = (await order(sort)).map(days), known = all.filter((d) => d !== null);
+    expect(all.slice(known.length).every((d) => d === null) && known.every((d, i) => !i || dir * (d - known[i - 1]) >= 0), `${sort}: ${JSON.stringify(all)}`);
+  }
 }));
 
 await check("A-04", "A running app says 'open now'", () => use(options(), async (page) => {

@@ -10,7 +10,7 @@ export function fmt(b: number): string {
 }
 
 export function formatPath(plat: Platform, mode: PathMode, dir: string[], name: string): string {
-  const user = "yashwant";
+  const user = "alex";
   const parts = [...dir, name].filter(Boolean);
   if (mode === "friendly") return parts.join(" › ");
   const sep = plat === "win" ? "\\" : "/";

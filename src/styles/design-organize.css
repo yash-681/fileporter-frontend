@@ -14,6 +14,8 @@
 .fp-sky .org-ws .org-scope{order:35}
 .fp-sky .org-ws .scn-chips{order:40}
 .fp-sky .org-ws .org-tools{order:50}
+.fp-sky .org-ws :is(.org-filterbox,.org-keepin,.scn-results){order:52}
+.fp-sky .org-ws .org-pick{order:58}
 .fp-sky .org-ws .org-list{order:60}
 .fp-sky .org-ws .org-foot{order:90}
 .fp-sky .org-ws .org-plan>*,.fp-sky .org-ws .org-gate>*{order:0}
@@ -90,6 +92,40 @@
 .fp-sky .scn-results{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 .fp-sky .org-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:0;border-radius:15px;background:var(--control);color:var(--ink);font-size:var(--t-small)}
 
+/* ---- filters: a fixed panel between the search and the list, so it never scrolls away ---- */
+.fp-sky .org-filterbox{margin:0 0 8px;padding:6px 14px;border-radius:14px;background:var(--control-quiet)}
+.fp-sky .org-filter{display:flex;align-items:center;gap:8px;min-height:40px;font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .org-filter>b{width:74px;flex:none;font-weight:500;color:var(--ink)}
+.fp-sky .org-filter>label{flex:none;display:flex;align-items:center;gap:8px;margin-left:14px;color:var(--ink)}
+.fp-sky .org-filter input:not([type=checkbox]){flex:1 1 0;min-width:0;height:30px;padding:0 10px;border:1px solid var(--field-edge);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:var(--t-small);color-scheme:dark}
+.fp-sky .org-keepin{margin:0 0 8px}
+.fp-sky .org-tools:has(#dup-show)>.org-pop:last-child:not(:first-child){flex:0 1 auto}
+.fp-sky .org-tools:has(#dup-show) select{max-width:280px}
+.fp-sky .org-tools:has(#scn-type) .org-pop select{max-width:132px}
+
+/* ---- select all: lines up with the tick boxes of the list below it ---- */
+.fp-sky .scn-chips+.org-pick{margin-top:10px}
+/* the search, filters and buttons stay in view with it, so the heading takes less */
+.fp-sky .org-ws:has(.org-list)>.org-title{font-size:44px}
+.fp-sky .org-ws:has(.org-list)>.org-tabs{margin-top:12px}
+.fp-sky .org-pick{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;border-bottom:1px solid var(--line);font-size:var(--t-small);color:var(--ink-dim)}
+.fp-sky .org-pick label{display:flex;align-items:center;gap:14px;min-height:40px}
+.fp-sky .org-pick>span{display:flex;gap:16px}
+
+/* ---- file view size (Settings, Appearance) ---- */
+:root[data-view=small] .fp-sky :is(.scn-line,.plan-file){min-height:42px;padding:3px 0}
+:root[data-view=small] .fp-sky :is(.scn-rows,.plan-files) .org-row-text{flex-direction:row;align-items:baseline;gap:10px}
+:root[data-view=small] .fp-sky :is(.scn-rows,.plan-files) .org-row-text>b{flex:0 1 auto;font-size:var(--t-small)}
+:root[data-view=small] .fp-sky :is(.scn-rows,.plan-files) .org-row-text>span{flex:1 1 0;min-width:0;font-size:14px}
+:root[data-view=small] .fp-sky .scn-rows .org-figs b{font-size:var(--t-small)}
+:root[data-view=small] .fp-sky .scn-rows .org-figs span{display:none}
+:root[data-view=large] .fp-sky .scn-line{min-height:92px}
+:root[data-view=large] .fp-sky .plan-files .plan-file{min-height:64px}
+.fp-sky .scn-line>.file-preview{flex:none;width:72px;height:72px;min-height:0;margin:0;border-radius:10px;overflow:hidden;background:var(--control-quiet);display:grid;place-items:center}
+.fp-sky .scn-line>.file-preview img{width:100%;height:100%;object-fit:cover}
+.fp-sky .scn-line>.file-preview .file-preview-icon{padding:0;color:var(--ink-dim)}
+.fp-sky .scn-line>.file-preview .file-preview-icon span{display:none}
+
 /* ---- fields: filters, options, rule steps ---- */
 .fp-sky .org-field{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:var(--row-h);border-bottom:1px solid var(--line);font-size:var(--t-row)}
 .fp-sky .org-field b{flex:1;min-width:0;font-size:var(--t-row);font-weight:500}
@@ -141,6 +177,8 @@
 .fp-sky .dup-copy{display:flex;align-items:center;gap:12px;min-height:46px}
 .fp-sky .dup-copy .org-row-text>b{font-size:var(--t-small);color:var(--ink)}
 .fp-sky .dup-copy .org-row-text>span{font-size:15px}
+.fp-sky .dup-ask{margin:8px 0 0;padding:12px 14px;border-radius:12px;background:var(--control-quiet)}
+.fp-sky .dup-ask>span{flex:1 0 100%;color:var(--ink);line-height:1.4}
 
 /* ---- preview, progress, result ---- */
 .fp-sky .org-plan>.org-btns{margin-top:22px}
@@ -184,3 +222,4 @@
   .fp-sky .org-ws .org-list,.fp-sky .org-plan .plan-rows{min-height:84px}
   .fp-sky .org-foot{gap:6px;padding-top:4px}
 }
+.fp-sky .org-fact .org-link+.org-link{margin-left:14px}

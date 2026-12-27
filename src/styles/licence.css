@@ -1,0 +1,21 @@
+/* The unlock window and the licence key box (also in Settings). Theme variables only. */
+.unlock-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));padding:24px;border:1px solid var(--line2);border-radius:var(--dialog-radius,14px);background:var(--surf);color:var(--ink);box-shadow:var(--dialog-shadow)}
+.fp-sky .unlock-dialog{pointer-events:auto;background:var(--glass-window-solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+.unlock-dialog h2{margin:0;font-size:20px;font-weight:600;overflow-wrap:break-word}
+.unlock-dialog>p{margin:8px 0 0;color:var(--ink2);font-size:13px;line-height:1.5}
+.unlock-dialog .unlock-buy{width:100%;min-height:38px;margin-top:18px;justify-content:center}
+.unlock-dialog .licence-key{margin-top:18px;padding-top:18px;border-top:1px solid var(--line2)}
+.unlock-dialog .unlock-end{display:flex;justify-content:flex-end;margin-top:18px}
+.unlock-dialog .btn:focus-visible,.licence-key :is(input,.btn):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.unlock-dialog[open]{animation:unlock-in .16s ease-out}
+@keyframes unlock-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.unlock-dialog[open]{animation:none}}
+
+.licence-key label{display:block;color:var(--ink);font-size:13px;font-weight:500}
+.licence-key>div{display:flex;align-items:stretch;gap:8px;margin-top:8px}
+.licence-key input{flex:1;min-width:0;height:38px;padding:0 10px;border:1px solid var(--line2);border-radius:8px;background:var(--surf);color:var(--ink);font:inherit;font-size:13px}
+.licence-key input[aria-invalid="true"]{border-color:var(--err)}
+.licence-key .btn.btn,.unlock-dialog .unlock-end .btn.btn{height:38px;min-height:38px;padding-block:0;font-size:14px}
+.licence-problem{margin:8px 0 0;color:var(--err);font-size:12.5px;line-height:1.45}
+.unlock-dialog>.licence-problem{color:var(--err)}
+.settings-page .st-rows>.licence-key{padding:12px 0}

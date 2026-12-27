@@ -1,8 +1,7 @@
-// The lists behind Organize's Files tab: indexed files, files to organize (a preview's actions) and duplicate groups.
+// The lists behind Organize's Files tab: indexed files and files to organize (a preview's actions).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppError } from "@bindings/AppError";
 import type { CategorizePreviewRequest } from "@bindings/CategorizePreviewRequest";
-import type { DuplicateGroup } from "@bindings/DuplicateGroup";
 import type { FileItem } from "@bindings/FileItem";
 import type { FileListRequest } from "@bindings/FileListRequest";
 import type { Plan } from "@bindings/Plan";
@@ -50,9 +49,18 @@ export function useFileList(request: FileListRequest | null, revision: number) {
     .then((page) => ({ items: page.items, next: page.nextCursor, total: page.total })), revision);
 }
 
-export function useDuplicateList(scanId: string | null, revision: number) {
-  return usePages<string, DuplicateGroup>(scanId, (id, cursor) => api.duplicatesList({ scanId: id, limit: 50, ...(cursor ? { cursor } : {}) })
-    .then((page) => ({ items: page.items, next: page.nextCursor, total: page.fileCount })), revision);
+/** The most files one selection holds: more than this can't be moved in one go. */
+export const PICK_MAX = 10_000;
+/** Every file a list holds, for "Select all". */
+export async function allFiles(request: FileListRequest): Promise<FileItem[]> {
+  const found: FileItem[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await api.filesList({ ...request, limit: 500, ...(cursor ? { cursor } : {}) });
+    found.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor && found.length < PICK_MAX);
+  return found.slice(0, PICK_MAX);
 }
 
 /** The organize preview itself. `everything` loads all its files, so a search covers the whole list and not only the first page. */

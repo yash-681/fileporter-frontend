@@ -47,6 +47,19 @@ export function ScanProgress({ scan }: { scan: ScanView }) {
 /** A bar for work whose length isn't known. */
 const Turning = ({ label }: { label: string }) => <div className="review-running"><div className="review-progress" role="progressbar" aria-label={label}><i className="turning" /></div></div>;
 
+/** The pieces of the total, ticked off as they are counted. A piece that takes long can be left out. */
+function Counting({ parts, skip }: { parts: { name: string; done: boolean }[]; skip?: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const timer = window.setTimeout(() => setSlow(true), 20_000); return () => window.clearTimeout(timer); }, []);
+  return <>
+    <ul className="clean-lines clean-counting" aria-label="What is being counted">{parts.map((part) => <li key={part.name}>
+      <Ring state={part.done ? "done" : "working"} />
+      <span className="review-cleanname"><b>{part.name}</b></span>
+      <span className="clean-line-state">{part.done ? "Counted" : "Counting"}</span></li>)}</ul>
+    {slow && skip && <p className="clean-break">App caches are taking long. <button type="button" className="clean-link" onClick={skip}>Go On Without Them</button></p>}
+  </>;
+}
+
 function ChooseFolders({ choose, title, onBack, onStart }: { choose: ChooseView; title: ReactNode; onBack: () => void; onStart: () => void }) {
   return <>
     <button type="button" className="review-back" onClick={onBack}><ChevronLeft size={20} aria-hidden="true" /><span>Back</span></button>
@@ -106,12 +119,11 @@ export function CleanLanding() {
 
   const chooseLink = <button type="button" className="clean-link" onClick={() => setChoosing(true)}>Choose Folders…</button>;
   let text;
-  if (screen === "loading") {
-    text = <>{h1(view.waiting.title)}<p className="clean-sub clean-narrow" role="status">{view.waiting.detail}</p><Turning label="Loading" /></>;
+  if (screen === "loading" || screen === "preparing") {
+    text = <>{h1(view.waiting.title)}<p className="clean-sub clean-narrow" role="status">{view.waiting.detail}</p>
+      {view.waiting.parts ? <Counting parts={view.waiting.parts} skip={view.waiting.skip} /> : <Turning label="Loading" />}</>;
   } else if (screen === "scanning" && view.scan) {
     text = <>{h1("Scanning")}<ScanProgress scan={view.scan} /></>;
-  } else if (screen === "preparing") {
-    text = <>{h1("Preparing your review")}<p className="clean-sub" role="status">Grouping files by why they can go</p><Turning label="Preparing" /></>;
   } else if (screen === "choose") {
     text = <ChooseFolders choose={view.choose} title={h1("What to scan")} onBack={() => setChoosing(false)} onStart={() => { setChoosing(false); view.choose.start(); }} />;
   } else if (screen === "error" && view.error) {
@@ -128,9 +140,9 @@ export function CleanLanding() {
       {h1("Find space you can free up")}
       <p className="clean-sub clean-narrow">FilePorter looks for duplicates, junk and large files. Nothing is removed until you say so</p>
       <div className="clean-actions">{view.scanAll
-        ? <button type="button" className="btn pri clean-xl" onClick={view.scanAll}>{ping?.os === "macos" ? "Scan This Mac" : "Scan This Computer"}</button>
+        ? <button type="button" className="btn pri clean-xl" onClick={view.scanAll}>Start Your First Scan</button>
         : <button type="button" className="btn pri clean-xl" onClick={() => setChoosing(true)}>Choose What to Scan</button>}</div>
-      {view.scanAll && <p className="clean-break">Only want part of it? {chooseLink}</p>}
+      {view.scanAll && <p className="clean-break">It looks through your {ping?.os === "macos" ? "Mac" : "computer"} only when you start it. Only want part of it? {chooseLink}</p>}
       {view.footer.disk && <p className="clean-break">{view.footer.disk}</p>}
     </>;
   } else if (!found) {
@@ -142,7 +154,7 @@ export function CleanLanding() {
   } else {
     const categories = data.categories.length;
     const links = GROUP_LABELS.filter(([group]) => totals[group] > 0);
-    const countOf = (group: CleanGroup) => data.categories.filter((category) => category.group === group).reduce((sum, category) => sum + category.items.length + category.more.count, 0);
+    const countOf = (group: CleanGroup) => data.categories.filter((category) => category.group === group).reduce((sum, category) => sum + category.items.length, 0);
     text = <>
       <h1 ref={title} tabIndex={-1} className="clean-found fp-total" aria-label={`${size(data.totalBytes)} found`}>{size(data.totalBytes)}</h1>
       <p className="clean-sub">found, {plural(data.itemCount, "item")} in {plural(categories, "category", "categories")}</p>
@@ -155,9 +167,9 @@ export function CleanLanding() {
     </>;
   }
 
-  const home = screen === "ready", waiting = home || screen === "loading";
+  const home = screen === "ready";
   const facts = [home && view.footer.scannedAt ? `Last scanned ${ago(view.footer.scannedAt)}.` : null, home && view.footer.junk ? `${view.footer.junk}.` : null].filter(Boolean).join(" ");
-  const updating = waiting && view.refreshing;
+  const updating = home && view.refreshing;
   return <div className="clean-page">
     <div className={`clean-landing is-${screen}`}>
       {text}

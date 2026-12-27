@@ -2,7 +2,7 @@
 import type { ScanFilter } from "../../lib/navigation";
 import type { PageKey } from "../../types";
 
-export type RequestedSection = "general" | "folders";
+export type RequestedSection = "general" | "folders" | "licence";
 let requested: RequestedSection | null = null;
 export const requestSettingsSection = (section: RequestedSection) => { requested = section; };
 export function takeRequestedSection(): RequestedSection | null { const value = requested; requested = null; return value; }

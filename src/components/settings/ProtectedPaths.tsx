@@ -1,7 +1,6 @@
 // Settings → Folders: files and folders FilePorter must never clean, plus the optional "junk has piled up" reminder.
 // Paths come from drag and drop or a pasted full path; the backend checks them and returns the whole list each time.
 import { useEffect, useRef, useState } from "react";
-import type { JunkIndexStatus } from "@bindings/JunkIndexStatus";
 import type { ProtectedPaths } from "@bindings/ProtectedPaths";
 import { api } from "../../backend/api";
 import { isDesktop, toAppError } from "../../backend/call";
@@ -103,27 +102,11 @@ export function ProtectedPathsGroup({ active }: { active: boolean }) {
   </>;
 }
 
-/** Off by default. A nudge is only a line on Clean; nothing is ever cleaned because of it. */
-export function JunkReminderGroup() {
-  const { state } = useApp();
-  const ping = state.backend?.ping;
-  const supported = hasCommand(ping, "junk_index_status") && hasCommand(ping, "junk_nudge_set");
-  const [status, setStatus] = useState<JunkIndexStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!supported) return;
-    api.junkIndexStatus().then(setStatus, (e: unknown) => setError(toAppError(e).message));
-  }, [supported]);
-  if (!supported) return null;
-  const toggle = async (enabled: boolean) => {
-    setBusy(true);
-    setError(null);
-    try { setStatus(await api.junkNudgeSet({ enabled })); } catch (e) { setError(toAppError(e).message); } finally { setBusy(false); }
-  };
+/** Off by default. A nudge is only a line on Clean; nothing is ever cleaned because of it. Saved with the other settings. */
+export function JunkReminderGroup({ enabled, disabled, onChange }: { enabled: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
   return <SettingsGroup title="Reminders">
-    <SettingRow id="junk-nudge" title="Remind me when junk piles up" hint="Shows a quiet line on Clean. FilePorter never cleans anything on its own" error={error}>
-      <Switch id="junk-nudge" checked={!!status?.nudgeEnabled} disabled={busy || !status} label="Remind me when junk piles up" onChange={(on) => { void toggle(on); }} />
+    <SettingRow id="junk-nudge" title="Remind me when junk piles up" hint="Shows a quiet line on Clean. FilePorter never cleans anything on its own">
+      <Switch id="junk-nudge" checked={enabled} disabled={disabled} label="Remind me when junk piles up" onChange={onChange} />
     </SettingRow>
   </SettingsGroup>;
 }
